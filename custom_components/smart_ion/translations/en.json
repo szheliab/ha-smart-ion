@@ -109,6 +109,14 @@
           "momentary": "Momentary",
           "state": "State"
         }
+      },
+      "power_on_behavior": {
+        "name": "Relay {relay} power-on behavior",
+        "state": {
+          "off": "Off",
+          "on": "On",
+          "previous": "Previous state"
+        }
       }
     },
     "sensor": {

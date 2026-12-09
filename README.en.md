@@ -19,7 +19,7 @@ Each Smart iON CS-8 board exposes:
 - 8 switched relay coils (`0x000`-`0x007`),
 - 8 discrete inputs (`0x000`-`0x007` via function `0x02`),
 - input-register diagnostics (module name, serial, firmware, uptime, request/error counters),
-- holding-register settings (`0x0100`-`0x0104`, `0x0302`).
+- holding-register settings (`0x0100`-`0x0104`, `0x0302`, `0x0401`, `0x0404`).
 
 This repository has two independent deliverables:
 
@@ -79,9 +79,15 @@ Copy `custom_components/smart_ion` into your Home Assistant
 - 8 `switch` entities per board — one per relay coil.
 - 8 `binary_sensor` entities per board — one per discrete input.
 - diagnostic/runtime/settings `sensor` entities for module identity, firmware,
-  uptime, request/error counters, and settings registers (`0x0100`-`0x0104`, `0x0302`).
+  uptime, request/error counters, and settings registers (`0x0100`-`0x0104`, `0x0302`, `0x0401`, `0x0404`).
 - 2 writable `number` entities for debounce duration and long-press threshold.
 - 8 writable `select` entities to set each input's switch type (momentary or state).
+- 8 writable `select` entities to set each relay's power-on behavior: `off`,
+  `on` or `previous state` (registers `0x0401` and `0x0404`). `on` needs
+  firmware 1.60+; older boards only offer `off` and `previous state`. Per the
+  CS-8 manual these registers only take effect for outputs whose input is
+  unbound (`0x0402`) or bound to a momentary input (`0x0302`); a relay bound
+  to a state (synchronous) input follows that input instead.
 - One config entry per physical CS-8 board, so multiple boards behind the
   same gateway (different Modbus unit addresses) are each configured
   independently.
