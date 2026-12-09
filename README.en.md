@@ -44,6 +44,14 @@ A HACS-installable custom integration, based on the
 [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint)
 template. 
 
+### About
+
+The [Smart iON CS-8](https://smart-ion.com/product/cs-8/) is an 8-channel
+relay/contactor board with 8 discrete inputs, controlled over Modbus (RS-485).
+This integration lets Home Assistant switch the relays, read the inputs and
+view or change the board's settings. Communication is **local only**; no cloud
+account is needed.
+
 ### Install via HACS
 
 1. Click **Open HACS repository**, or add
@@ -87,6 +95,28 @@ All configuration is done through the UI. Pick a transport:
   (default `7`), timeout, and connect delay.
 - **Serial** — device path, baud rate, data bits, parity, stop bits, unit
   address, timeout, and connect delay.
+
+### Data updates
+
+The integration polls the board locally every 5 seconds for relay and input
+states. Diagnostics and settings registers are refreshed every fifth poll
+(about every 25 seconds), and immediately after you change a setting. If the
+board stops answering, its entities become unavailable and recover on their
+own once it responds again. If the Modbus link drops, the integration reloads
+and reconnects.
+
+### Removing the integration
+
+1. Go to **Settings → Devices & Services** and open **Smart iON CS-8**.
+2. Open the menu (⋮) of the board's entry and choose **Delete**. Repeat for
+   every configured board.
+3. The Modbus connection is closed and the board's device and entities are
+   removed from Home Assistant.
+4. Optionally, remove the integration from HACS (**HACS → Smart iON CS-8 →
+   Remove**), or delete `config/custom_components/smart_ion` if you installed
+   it manually, and restart Home Assistant.
+
+Removing the integration does not change any setting stored on the board.
 
 ### Development
 

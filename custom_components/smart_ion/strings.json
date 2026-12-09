@@ -38,10 +38,15 @@
         },
         "data_description": {
           "device": "Serial port path, e.g. /dev/ttyUSB0.",
-          "unit_id": "The CS-8 board's Modbus station address (default: 7)."
+          "unit_id": "The CS-8 board's Modbus station address (default: 7).",
+          "baudrate": "Serial speed of the RS-485 bus (default: 9600).",
+          "bytesize": "Number of data bits per frame (default: 8).",
+          "parity": "Parity: N (none), E (even) or O (odd). Default: N.",
+          "stopbits": "Number of stop bits (default: 2).",
+          "timeout": "How long to wait for a response before giving up.",
+          "delay": "Extra delay some adapters need before the first request."
         }
-      }
-      ,
+      },
       "reconfigure": {
         "menu_options": {
           "reconfigure_tcp": "TCP / RTU-over-TCP gateway",
@@ -79,7 +84,13 @@
         },
         "data_description": {
           "device": "Serial port path, e.g. /dev/ttyUSB0.",
-          "unit_id": "The CS-8 board's Modbus station address (default: 7)."
+          "unit_id": "The CS-8 board's Modbus station address (default: 7).",
+          "baudrate": "Serial speed of the RS-485 bus (default: 9600).",
+          "bytesize": "Number of data bits per frame (default: 8).",
+          "parity": "Parity: N (none), E (even) or O (odd). Default: N.",
+          "stopbits": "Number of stop bits (default: 2).",
+          "timeout": "How long to wait for a response before giving up.",
+          "delay": "Extra delay some adapters need before the first request."
         }
       }
     },
