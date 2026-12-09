@@ -136,6 +136,7 @@ ha-smart-ion/
 
 ### Розробка
 
+Тести інтеграції запускаються командою `pip install -r requirements_test.txt && pytest`.
 Дивіться [CONTRIBUTING.md](CONTRIBUTING.md) щодо процесу розробки на основі
 devcontainer (за зразком
 [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint)).

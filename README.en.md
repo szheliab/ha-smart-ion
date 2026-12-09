@@ -129,6 +129,7 @@ Removing the integration does not change any setting stored on the board.
 
 ### Development
 
+Run the integration tests with `pip install -r requirements_test.txt && pytest`.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the devcontainer-based development
 workflow (based on [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint)).
 
