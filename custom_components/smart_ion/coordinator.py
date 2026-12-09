@@ -5,13 +5,22 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError
 
-from .const import DIAGNOSTIC_UPDATE_EVERY_POLLS, DOMAIN, SCAN_INTERVAL
+from .const import (
+    DIAGNOSTIC_UPDATE_EVERY_POLLS,
+    DOMAIN,
+    FAILURES_BEFORE_UNAVAILABLE,
+    SCAN_INTERVAL,
+    UNREACHABLE_SCAN_INTERVAL,
+)
 from .device import SmartIonCS8
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from homeassistant.core import HomeAssistant
     from modbus_connection.pymodbus import PymodbusConnection
 
@@ -42,25 +51,36 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
         self.connection = connection
         self._poll_count = 0
         self._force_diagnostics_refresh = True
+        self._consecutive_failures = 0
+        self._had_success = False
 
     def request_diagnostics_refresh(self) -> None:
         """Force diagnostics to refresh in the next poll cycle."""
         self._force_diagnostics_refresh = True
 
-    async def async_write_relay(self, field: str, *, value: bool) -> None:
+    async def async_write(self, write: Callable[[], Awaitable[None]]) -> None:
         """
-        Write one relay coil, reconnecting and retrying once on failure.
+        Run one device write, reconnecting and retrying once on failure.
 
         A single unanswered request on the RS-485 bus is expected to be
         transient noise: the polling loop below already shrugs one off on
-        every refresh, so a manual toggle should get the same tolerance
+        every refresh, so a manual action should get the same tolerance
         instead of surfacing it straight to the user as a failed action.
+        A second failure is raised as ``HomeAssistantError``.
         """
         try:
-            await self.device.relays.write(field, value=value)
+            await write()
         except ModbusError:
-            await self.connection.connect()
-            await self.device.relays.write(field, value=value)
+            try:
+                await self.connection.connect()
+                await write()
+            except (ModbusError, OSError) as err:
+                msg = f"Error communicating with Smart iON CS-8: {err}"
+                raise HomeAssistantError(msg) from err
+
+    async def async_write_relay(self, field: str, *, value: bool) -> None:
+        """Write one relay coil, reconnecting and retrying once on failure."""
+        await self.async_write(lambda: self.device.relays.write(field, value=value))
 
     async def _async_update_data(self) -> SmartIonCS8:
         refresh_diagnostics = (
@@ -71,11 +91,37 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
         self._force_diagnostics_refresh = False
         try:
             await self.device.async_update(refresh_diagnostics=refresh_diagnostics)
-        except ModbusError:
-            await self.connection.connect()
-            try:
-                await self.device.async_update(refresh_diagnostics=refresh_diagnostics)
-            except ModbusError as second_err:
-                msg = f"Error communicating with Smart iON CS-8: {second_err}"
-                raise UpdateFailed(msg) from second_err
+        except ModbusError as err:
+            # Make sure the next poll finds the diagnostics it skipped.
+            self._force_diagnostics_refresh = (
+                self._force_diagnostics_refresh or refresh_diagnostics
+            )
+            self._consecutive_failures += 1
+            await self._async_reconnect_if_down()
+            if self._had_success and (
+                self._consecutive_failures < FAILURES_BEFORE_UNAVAILABLE
+            ):
+                # One lost frame on a noisy RS-485 bus is expected: keep the
+                # last values rather than flapping every entity unavailable,
+                # and do not retry now (a silent board costs a full timeout
+                # and the whole shared bus waits for it).
+                _LOGGER.debug("Tolerating one failed poll: %s", err)
+                return self.device
+            # A board that stopped answering is polled slowly so it does not
+            # keep hogging the shared bus with timeouts.
+            self.update_interval = UNREACHABLE_SCAN_INTERVAL
+            msg = f"Error communicating with Smart iON CS-8: {err}"
+            raise UpdateFailed(msg) from err
+        self._had_success = True
+        self._consecutive_failures = 0
+        self.update_interval = SCAN_INTERVAL
         return self.device
+
+    async def _async_reconnect_if_down(self) -> None:
+        """Re-open the shared link if it dropped; never raises."""
+        if self.connection.connected:
+            return
+        try:
+            await self.connection.connect()
+        except (ModbusError, OSError) as err:
+            _LOGGER.debug("Reconnect failed: %s", err)

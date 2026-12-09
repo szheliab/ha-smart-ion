@@ -114,6 +114,7 @@ class SmartIonCS8:
 
     def __init__(self, unit: ModbusUnit) -> None:
         """Build the device model over the given unit; performs no I/O."""
+        self.unit = unit
         self._input_mode_lock = Lock()
         self.relays = Relays(unit)
         self.inputs = Inputs(unit)

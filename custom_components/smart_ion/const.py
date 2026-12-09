@@ -29,5 +29,14 @@ DEFAULT_BYTESIZE: Final = 8
 DEFAULT_PARITY: Final = "N"
 DEFAULT_STOPBITS: Final = 2
 
-SCAN_INTERVAL: Final = timedelta(seconds=1)
+# Relays and inputs share a half-duplex RS-485 bus; polling faster than this
+# adds load without a noticeable gain for a relay/contactor board.
+# Pause around each request on the shared bus (seconds).
+MESSAGE_SPACING: Final = 0.02
+# A board that stops answering is polled this slowly until it recovers, so a
+# dead board does not keep the shared bus busy waiting for timeouts.
+UNREACHABLE_SCAN_INTERVAL: Final = timedelta(seconds=30)
+# Consecutive failed polls tolerated (stale data kept) before going unavailable.
+FAILURES_BEFORE_UNAVAILABLE: Final = 2
+SCAN_INTERVAL: Final = timedelta(seconds=5)
 DIAGNOSTIC_UPDATE_EVERY_POLLS: Final = 5

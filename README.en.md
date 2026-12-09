@@ -102,8 +102,11 @@ The integration polls the board locally every 5 seconds for relay and input
 states. Diagnostics and settings registers are refreshed every fifth poll
 (about every 25 seconds), and immediately after you change a setting. If the
 board stops answering, its entities become unavailable and recover on their
-own once it responds again. If the Modbus link drops, the integration reloads
-and reconnects.
+own once it responds again (a single missed poll is tolerated, and a board that
+stays silent is polled every 30 seconds instead of every 5). All boards behind
+the same gateway or serial port share **one** Modbus connection, so their
+requests are queued on the bus instead of colliding. If the link drops, the
+next poll reconnects it.
 
 ### Removing the integration
 

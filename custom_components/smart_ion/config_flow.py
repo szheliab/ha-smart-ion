@@ -16,9 +16,9 @@ from homeassistant.helpers.selector import (
     NumberSelectorConfig,
     NumberSelectorMode,
 )
-from modbus_connection import ModbusError, ModbusSerialParams, ModbusTcpParams
-from modbus_connection.pymodbus import PymodbusConnection
+from modbus_connection import ModbusError
 
+from .connection import async_peek_connection, build_connection
 from .const import (
     CONF_BAUDRATE,
     CONF_BYTESIZE,
@@ -82,28 +82,6 @@ STEP_SERIAL = vol.Schema(
         ),
     }
 )
-
-
-def _build_connection(transport: str, data: dict[str, Any]) -> PymodbusConnection:
-    """Build a throwaway connection to probe a candidate board."""
-    if transport == TRANSPORT_SERIAL:
-        params: ModbusSerialParams | ModbusTcpParams = ModbusSerialParams(
-            device=data[CONF_DEVICE],
-            baudrate=data[CONF_BAUDRATE],
-            bytesize=data[CONF_BYTESIZE],
-            parity=data[CONF_PARITY],
-            stopbits=data[CONF_STOPBITS],
-        )
-    else:
-        params = ModbusTcpParams(
-            host=data[CONF_HOST], port=data[CONF_PORT], framer=data[CONF_FRAMER]
-        )
-    return PymodbusConnection(
-        params,
-        timeout=data[CONF_TIMEOUT],
-        message_spacing=0.02,
-        connect_delay=data[CONF_DELAY],
-    )
 
 
 def _tcp_schema(data: dict[str, Any]) -> vol.Schema:
@@ -171,6 +149,22 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
         """Let the user choose how the board is reached."""
         return self.async_show_menu(step_id="user", menu_options=["tcp", "serial"])
 
+    async def _async_probe(self, data: dict[str, Any]) -> None:
+        """
+        Check that a board answers on ``data``'s bus.
+
+        Reuses the connection of boards already set up on the same gateway, so
+        probing never opens a second link that would see their traffic.
+        """
+        shared = async_peek_connection(self.hass, data)
+        connection = shared or build_connection(data)
+        try:
+            await connection.connect()
+            await connection.for_unit(int(data[CONF_UNIT_ID])).read_coils(0, 1)
+        finally:
+            if shared is None:
+                await connection.close()
+
     async def _async_step_transport(
         self,
         transport: str,
@@ -185,23 +179,15 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{transport}_{endpoint}_{unit_id}")
             self._abort_if_unique_id_configured()
 
-            connection = _build_connection(transport, user_input)
             try:
-                await connection.connect()
-                await connection.for_unit(unit_id).read_coils(0, 1)
-            except ModbusError:
-                errors["base"] = "cannot_connect"
-            except OSError:
-                errors["base"] = "cannot_connect"
-            except ValueError:
+                await self._async_probe({**user_input, CONF_TRANSPORT: transport})
+            except ModbusError, OSError, ValueError:
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_create_entry(
                     title=f"Smart iON CS-8 ({unit_id})",
                     data={**user_input, CONF_TRANSPORT: transport},
                 )
-            finally:
-                await connection.close()
         return self.async_show_form(
             step_id=transport, data_schema=schema, errors=errors
         )
@@ -252,15 +238,9 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             if duplicate is not None and duplicate.entry_id != entry.entry_id:
                 return self.async_abort(reason="already_configured")
 
-            connection = _build_connection(transport, merged)
             try:
-                await connection.connect()
-                await connection.for_unit(unit_id).read_coils(0, 1)
-            except ModbusError:
-                errors["base"] = "cannot_connect"
-            except OSError:
-                errors["base"] = "cannot_connect"
-            except ValueError:
+                await self._async_probe(merged)
+            except ModbusError, OSError, ValueError:
                 errors["base"] = "cannot_connect"
             else:
                 return self.async_update_reload_and_abort(
@@ -268,8 +248,6 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
                     unique_id=new_unique_id,
                     data_updates=merged,
                 )
-            finally:
-                await connection.close()
         return self.async_show_form(
             step_id=f"reconfigure_{transport}",
             data_schema=schema,

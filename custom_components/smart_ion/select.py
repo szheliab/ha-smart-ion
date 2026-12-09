@@ -58,8 +58,10 @@ class SmartIonInputModeSelect(SmartIonEntity, SelectEntity):
 
     async def async_select_option(self, option: str) -> None:
         """Write the switch type, preserving the other inputs' bits."""
-        await self.coordinator.device.async_set_input_mode(
-            self._index, state=option == OPTION_STATE
+        await self.coordinator.async_write(
+            lambda: self.coordinator.device.async_set_input_mode(
+                self._index, state=option == OPTION_STATE
+            )
         )
         self.coordinator.request_diagnostics_refresh()
         await self.coordinator.async_request_refresh()
