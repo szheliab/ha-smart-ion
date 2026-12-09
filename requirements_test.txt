@@ -2,5 +2,5 @@
 # pytest-homeassistant-custom-component pins its own matching homeassistant,
 # so do not install this alongside requirements_dev.txt in the same venv.
 pytest-homeassistant-custom-component
-modbus-connection[pymodbus]==4.12.8
+modbus-connection==4.12.4
 pymodbus==3.13.1
