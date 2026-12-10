@@ -2,39 +2,35 @@
 The Smart iON CS-8 custom integration.
 
 Vendorizes the ``smart_ion`` device model (see ``device.py``) so this
-integration is self-contained and testable via HACS today, without depending
+integration is self-contained and testable via the Marketplace today, without depending
 on Home Assistant's not-yet-released shared ``modbus_connection`` integration.
 It owns its Modbus connection directly and closes it on unload.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import logging
+from typing import TYPE_CHECKING
 
-from homeassistant.const import CONF_HOST, CONF_PORT, Platform
+from homeassistant.const import Platform
 from homeassistant.exceptions import ConfigEntryNotReady
-from modbus_connection import ModbusError, ModbusSerialParams, ModbusTcpParams
-from modbus_connection.pymodbus import PymodbusConnection
+from modbus_connection import ModbusError
 
-from .const import (
-    CONF_BAUDRATE,
-    CONF_BYTESIZE,
-    CONF_DELAY,
-    CONF_DEVICE,
-    CONF_FRAMER,
-    CONF_PARITY,
-    CONF_STOPBITS,
-    CONF_TIMEOUT,
-    CONF_TRANSPORT,
-    CONF_UNIT_ID,
-    TRANSPORT_SERIAL,
+from .connection import (
+    async_get_connection,
+    async_release_connection,
+    connection_label,
 )
+from .const import CONF_DELAY, CONF_TIMEOUT, CONF_UNIT_ID, MESSAGE_SPACING
 from .coordinator import SmartIonCoordinator
 from .data import SmartIonConfigEntry, SmartIonRuntimeData
 from .device import SmartIonCS8
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
+    from modbus_connection import ModbusUnit
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -45,58 +41,62 @@ PLATFORMS = [
 ]
 
 
-def _build_connection(data: dict[str, Any]) -> PymodbusConnection:
-    """Build the Modbus connection described by a config entry (no I/O yet)."""
-    if data[CONF_TRANSPORT] == TRANSPORT_SERIAL:
-        params: ModbusSerialParams | ModbusTcpParams = ModbusSerialParams(
-            device=data[CONF_DEVICE],
-            baudrate=data[CONF_BAUDRATE],
-            bytesize=data[CONF_BYTESIZE],
-            parity=data[CONF_PARITY],
-            stopbits=data[CONF_STOPBITS],
-        )
-    else:
-        params = ModbusTcpParams(
-            host=data[CONF_HOST], port=data[CONF_PORT], framer=data[CONF_FRAMER]
-        )
-    return PymodbusConnection(
-        params,
-        timeout=data[CONF_TIMEOUT],
-        message_spacing=0.02,
-        connect_delay=data[CONF_DELAY],
-    )
+async def _async_release(
+    hass: HomeAssistant, entry: SmartIonConfigEntry, unit: ModbusUnit
+) -> None:
+    """Withdraw this board's link requirements and release the shared link."""
+    unit.require_timeout(None)
+    unit.require_connect_delay(None)
+    unit.set_message_spacing(0)
+    await async_release_connection(hass, entry.entry_id, entry.data)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> bool:
-    """Set up a Smart iON CS-8 board from a config entry."""
-    connection = _build_connection(entry.data)
+    """
+    Set up a Smart iON CS-8 board from a config entry.
+
+    All boards behind one gateway or serial port share a single connection:
+    requests are then serialized on the half-duplex RS-485 bus instead of
+    colliding.
+    """
+    endpoint = connection_label(entry.data)
+    _LOGGER.info(
+        "Setting up '%s': unit %s via %s",
+        entry.title,
+        entry.data[CONF_UNIT_ID],
+        endpoint,
+    )
+    connection = async_get_connection(hass, entry.entry_id, entry.data)
+    unit = connection.for_unit(int(entry.data[CONF_UNIT_ID]))
+    unit.require_timeout(float(entry.data[CONF_TIMEOUT]))
+    unit.require_connect_delay(float(entry.data[CONF_DELAY]))
+    unit.set_message_spacing(MESSAGE_SPACING)
     try:
         await connection.connect()
     except (ModbusError, OSError) as err:
-        msg = f"Unable to connect to Smart iON CS-8: {err}"
+        await _async_release(hass, entry, unit)
+        msg = f"Unable to connect to Smart iON CS-8 at {endpoint}: {err}"
         raise ConfigEntryNotReady(msg) from err
-    unit = connection.for_unit(int(entry.data[CONF_UNIT_ID]))
     device = SmartIonCS8(unit)
     coordinator = SmartIonCoordinator(hass, entry, device, connection)
 
-    await coordinator.async_config_entry_first_refresh()
+    try:
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        # Setup is aborting: do not leak this board's claim on the connection.
+        await _async_release(hass, entry, unit)
+        raise
 
     entry.runtime_data = SmartIonRuntimeData(
         connection=connection, coordinator=coordinator
     )
-    entry.async_on_unload(
-        connection.on_connection_lost(
-            lambda: hass.config_entries.async_schedule_reload(entry.entry_id)
-        )
-    )
-
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> bool:
-    """Unload a config entry and close its owned Modbus connection."""
+    """Unload a config entry; the last board on a bus closes the connection."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.connection.close()
+        await _async_release(hass, entry, entry.runtime_data.coordinator.device.unit)
     return unloaded
