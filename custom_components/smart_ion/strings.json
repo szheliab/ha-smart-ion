@@ -122,6 +122,9 @@
     "sensor": {
       "address": {
         "name": "Address"
+      },
+      "communication_success_rate": {
+        "name": "Communication success rate"
       }
     }
   }

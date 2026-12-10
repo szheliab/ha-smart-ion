@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 from typing import TYPE_CHECKING
 
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
-from modbus_connection import ModbusError
+from modbus_connection import ModbusError, ModbusTimeoutError
 
 from .const import (
+    COMMUNICATION_HISTORY_POLLS,
     DIAGNOSTIC_UPDATE_EVERY_POLLS,
     DOMAIN,
     FAILURES_BEFORE_UNAVAILABLE,
@@ -27,6 +29,12 @@ if TYPE_CHECKING:
     from .data import SmartIonConfigEntry
 
 _LOGGER = logging.getLogger(__name__)
+
+TIMEOUT_HINT = (
+    "no valid reply: the board is silent or its replies are corrupted. "
+    "Check its address, baud rate / data format (9600 8N2 by default, "
+    "all boards on the bus must match the gateway) and the RS-485 A/B wiring"
+)
 
 
 class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
@@ -53,6 +61,15 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
         self._force_diagnostics_refresh = True
         self._consecutive_failures = 0
         self._had_success = False
+        self._recent_polls: deque[bool] = deque(maxlen=COMMUNICATION_HISTORY_POLLS)
+        self.last_error: str | None = None
+
+    @property
+    def communication_success_rate(self) -> int | None:
+        """Return the share of recent polls that got a valid reply, in percent."""
+        if not self._recent_polls:
+            return None
+        return round(100 * sum(self._recent_polls) / len(self._recent_polls))
 
     def request_diagnostics_refresh(self) -> None:
         """Force diagnostics to refresh in the next poll cycle."""
@@ -97,6 +114,8 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
                 self._force_diagnostics_refresh or refresh_diagnostics
             )
             self._consecutive_failures += 1
+            self._recent_polls.append(False)
+            self.last_error = str(err)
             await self._async_reconnect_if_down()
             if self._had_success and (
                 self._consecutive_failures < FAILURES_BEFORE_UNAVAILABLE
@@ -110,8 +129,10 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
             # A board that stopped answering is polled slowly so it does not
             # keep hogging the shared bus with timeouts.
             self.update_interval = UNREACHABLE_SCAN_INTERVAL
-            msg = f"Error communicating with Smart iON CS-8: {err}"
+            hint = f" ({TIMEOUT_HINT})" if isinstance(err, ModbusTimeoutError) else ""
+            msg = f"Error communicating with Smart iON CS-8: {err}{hint}"
             raise UpdateFailed(msg) from err
+        self._recent_polls.append(True)
         self._had_success = True
         self._consecutive_failures = 0
         self.update_interval = SCAN_INTERVAL

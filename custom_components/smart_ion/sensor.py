@@ -5,8 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
-from homeassistant.const import EntityCategory
+from homeassistant.components.sensor import (
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory
 
 from .entity import SmartIonEntity
 
@@ -171,7 +175,10 @@ async def async_setup_entry(
     """Set up diagnostic sensor entities."""
     coordinator = entry.runtime_data.coordinator
     async_add_entities(
-        SmartIonSensor(coordinator, description) for description in DESCRIPTIONS
+        [
+            *(SmartIonSensor(coordinator, description) for description in DESCRIPTIONS),
+            SmartIonCommunicationSensor(coordinator),
+        ]
     )
 
 
@@ -196,3 +203,32 @@ class SmartIonSensor(SmartIonEntity, SensorEntity):
         if value_map is not None and isinstance(value, int):
             return value_map.get(value, value)
         return value
+
+
+class SmartIonCommunicationSensor(SmartIonEntity, SensorEntity):
+    """Share of recent polls that got a valid reply from this board."""
+
+    _attr_translation_key = "communication_success_rate"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator: SmartIonCoordinator) -> None:
+        """Initialize the communication quality sensor."""
+        super().__init__(coordinator, "communication_success_rate")
+
+    @property
+    def available(self) -> bool:
+        """Stay available while the board is down: that is when it matters."""
+        return True
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the success rate over the most recent polls."""
+        return self.coordinator.communication_success_rate
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the last communication error, if any."""
+        return {"last_error": self.coordinator.last_error}

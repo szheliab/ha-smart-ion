@@ -133,6 +133,14 @@ Run the integration tests with `pip install -r requirements_test.txt && pytest`.
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the devcontainer-based development
 workflow (based on [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint)).
 
+### Troubleshooting a module that does not answer
+
+Each board has a **Communication success rate** diagnostic sensor (share of the last 50 polls that got a valid reply; it stays available while the board is down, and its `last_error` attribute holds the last error). A rate between 0 % and 100 % means the line is noisy; 0 % means silence. For a board that replies with corrupted data or not at all, check:
+
+- the board address, baud rate and data format (defaults 9600, 8N2) match the other boards and the gateway;
+- RS-485 A/B are not swapped, the common ground is connected, and only the two bus ends are terminated;
+- the board's own **No-response count** / **CRC error count** diagnostics (when it answers at all).
+
 ## [`device-library/`](device-library)
 
 A standalone Python device-modeling library (`smart-ion-modbus`), built on

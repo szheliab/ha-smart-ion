@@ -122,6 +122,9 @@
     "sensor": {
       "address": {
         "name": "Адреса"
+      },
+      "communication_success_rate": {
+        "name": "Успішність зв’язку"
       }
     }
   }

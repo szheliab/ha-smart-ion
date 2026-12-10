@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
-from modbus_connection import ModbusError
+from modbus_connection import ModbusError, ModbusTimeoutError
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 if TYPE_CHECKING:
@@ -173,3 +173,22 @@ async def test_entities_unavailable_when_board_stops_answering(
     mock_unit.fail_requests(None)
     await _poll(hass)
     assert hass.states.get(entity_id).state == "on"
+
+
+@pytest.mark.usefixtures("loaded")
+async def test_communication_success_rate_tracks_failed_polls(
+    hass: HomeAssistant, mock_unit: MockModbusUnit
+) -> None:
+    """The success-rate sensor stays available and shows the last error."""
+    entity_id = _entity_id(hass, "sensor", "_communication_success_rate")
+    assert hass.states.get(entity_id).state == "100"
+    mock_unit.fail_requests(ModbusTimeoutError("no reply"))
+    await _poll(hass)
+    await _poll(hass)
+    state = hass.states.get(entity_id)
+    assert state.state != "unavailable"
+    assert int(state.state) < 100
+    assert "no reply" in state.attributes["last_error"]
+    mock_unit.fail_requests(None)
+    await _poll(hass)
+    assert int(hass.states.get(entity_id).state) > int(state.state)

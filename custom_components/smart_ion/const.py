@@ -40,3 +40,6 @@ UNREACHABLE_SCAN_INTERVAL: Final = timedelta(seconds=30)
 FAILURES_BEFORE_UNAVAILABLE: Final = 2
 SCAN_INTERVAL: Final = timedelta(seconds=5)
 DIAGNOSTIC_UPDATE_EVERY_POLLS: Final = 5
+
+# Number of recent polls used for the "Communication success rate" sensor.
+COMMUNICATION_HISTORY_POLLS = 50
