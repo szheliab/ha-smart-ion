@@ -2,7 +2,7 @@
 Vendorized Smart iON CS-8 device model.
 
 This mirrors ``device-library/src/smart_ion`` so the custom integration is
-self-contained and can be installed via HACS without a separate PyPI release.
+self-contained and can be installed via the Marketplace without a separate PyPI release.
 Keep this file in sync with the device library if the register map changes.
 """
 

@@ -6,8 +6,8 @@
 ![issues](https://img.shields.io/github/issues/szheliab/ha-smart-ion)
 ![code size](https://img.shields.io/github/languages/code-size/szheliab/ha-smart-ion)
 ![last commit](https://img.shields.io/github/last-commit/szheliab/ha-smart-ion)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![Validate with hassfest and HACS](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml/badge.svg)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Home_Assistant-Marketplace-41BDF5.svg)](https://contributors.home-assistant.io/marketplace/)
+[![Validate with hassfest and Marketplace (HACS action)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml/badge.svg)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml)
 
 Home Assistant Modbus support for [**Smart iON CS-8**](https://smart-ion.com/product/cs-8/) 8-channel relay/contactor
 boards, built on the [new Modbus Connection framework](https://developers.home-assistant.io/docs/modbus/introduction).
@@ -27,20 +27,20 @@ This repository has two independent deliverables:
 
 ```
 ha-smart-ion/
-├── custom_components/smart_ion/  # HACS-installable custom integration
+├── custom_components/smart_ion/  # Marketplace-installable custom integration
 ├── device-library/               # standalone smart-ion-modbus Python package
 │   ├── src/smart_ion/            # device/component model (relays, inputs, diagnostics, settings, timers)
 │   ├── tests/                    # pytest suite
 │   └── script/                   # format/check/query helper scripts
 ├── config/                       # devcontainer HA config for local testing of custom_components/
 ├── scripts/                      # setup/develop/lint scripts (integration_blueprint-style)
-├── hacs.json                     # HACS manifest
+├── hacs.json                     # Marketplace/HACS manifest
 └── README.md                     # this file
 ```
 
-## [`custom_components/smart_ion/`](custom_components/smart_ion) — HACS custom integration
+## [`custom_components/smart_ion/`](custom_components/smart_ion) — Home Assistant Marketplace custom integration
 
-A HACS-installable custom integration, based on the
+A custom integration installable from the Home Assistant Marketplace (formerly HACS), based on the
 [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint)
 template. 
 
@@ -52,14 +52,14 @@ This integration lets Home Assistant switch the relays, read the inputs and
 view or change the board's settings. Communication is **local only**; no cloud
 account is needed.
 
-### Install via HACS
+### Install via the Home Assistant Marketplace
 
-1. Click **Open HACS repository**, or add
-   `https://github.com/szheliab/ha-smart-ion` manually in HACS as a custom
-   repository (category: Integration), then install "Smart iON CS-8" and
-   restart Home Assistant.
+1. Click **Open Marketplace repository** (Home Assistant 2026.11+: **Settings → Marketplace**).
+   The Marketplace offers to add `https://github.com/szheliab/ha-smart-ion` as a
+   custom repository (category: Integration); then install "Smart iON CS-8" and
+   restart Home Assistant. On Home Assistant before 2026.11 use the [HACS link](https://my.home-assistant.io/redirect/hacs_repository/?owner=szheliab&repository=ha-smart-ion&category=integration) instead.
    
-   [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=szheliab&repository=ha-smart-ion&category=Integration)
+   [![Open your Home Assistant instance and open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=szheliab&repository=ha-smart-ion&category=integration)
 2. Click **Add integration**, or go to **Settings → Devices & Services
    → Add Integration** and search for "Smart iON CS-8", to start the config
    flow.
@@ -121,8 +121,9 @@ next poll reconnects it.
    every configured board.
 3. The Modbus connection is closed and the board's device and entities are
    removed from Home Assistant.
-4. Optionally, remove the integration from HACS (**HACS → Smart iON CS-8 →
-   Remove**), or delete `config/custom_components/smart_ion` if you installed
+4. Optionally, remove the integration from the Marketplace (**Settings →
+   Marketplace → Smart iON CS-8 → Remove**, or **HACS → Smart iON CS-8 →
+   Remove** on older versions), or delete `config/custom_components/smart_ion` if you installed
    it manually, and restart Home Assistant.
 
 Removing the integration does not change any setting stored on the board.

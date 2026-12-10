@@ -6,8 +6,8 @@
 ![issues](https://img.shields.io/github/issues/szheliab/ha-smart-ion)
 ![code size](https://img.shields.io/github/languages/code-size/szheliab/ha-smart-ion)
 ![last commit](https://img.shields.io/github/last-commit/szheliab/ha-smart-ion)
-[![HACS Custom](https://img.shields.io/badge/HACS-Custom-41BDF5.svg)](https://github.com/hacs/integration)
-[![Validate with hassfest and HACS](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml/badge.svg)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml)
+[![Home Assistant Marketplace](https://img.shields.io/badge/Home_Assistant-Marketplace-41BDF5.svg)](https://contributors.home-assistant.io/marketplace/)
+[![Validate with hassfest and Marketplace (HACS action)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml/badge.svg)](https://github.com/szheliab/ha-smart-ion/actions/workflows/validate.yml)
 
 Підтримка Modbus для Home Assistant для 8-канальних модулів реле/контакторів
 [**Smart iON CS-8**](https://smart-ion.com/product/cs-8/), побудована на основі
@@ -29,20 +29,20 @@
 
 ```
 ha-smart-ion/
-├── custom_components/smart_ion/  # кастомна інтеграція для HACS
+├── custom_components/smart_ion/  # кастомна інтеграція для Marketplace
 ├── device-library/               # окремий Python-пакет smart-ion-modbus
 │   ├── src/smart_ion/            # модель пристрою/компонентів (реле, входи, діагностика, налаштування, таймери)
 │   ├── tests/                    # набір тестів pytest
 │   └── script/                   # допоміжні скрипти format/check/query
 ├── config/                       # конфігурація HA у devcontainer для локального тестування custom_components/
 ├── scripts/                      # скрипти setup/develop/lint 
-├── hacs.json                     # маніфест HACS 
+├── hacs.json                     # маніфест Marketplace/HACS
 └── README.md                     # цей файл
 ```
 
-## [`custom_components/smart_ion/`](custom_components/smart_ion) — кастомна інтеграція для HACS
+## [`custom_components/smart_ion/`](custom_components/smart_ion) — кастомна інтеграція для Home Assistant Marketplace
 
-Кастомна інтеграція, яку можна встановити через HACS, на основі шаблону
+Кастомна інтеграція, яку можна встановити через Home Assistant Marketplace (раніше HACS), на основі шаблону
 [`ludeeus/integration_blueprint`](https://github.com/ludeeus/integration_blueprint).
 
 ### Про інтеграцію
@@ -53,14 +53,15 @@ ha-smart-ion/
 переглядати або змінювати налаштування модуля. Обмін даними **виключно
 локальний**, хмарний обліковий запис не потрібен.
 
-### Встановлення через HACS
+### Встановлення через Home Assistant Marketplace
 
-1. Натисніть **Open HACS repository** або додайте вручну
-   `https://github.com/szheliab/ha-smart-ion` у HACS як власний репозиторій
-   (категорія: Integration), після чого встановіть "Smart iON CS-8" і
-   перезапустіть Home Assistant.
+1. Натисніть **Open Marketplace repository** (Home Assistant 2026.11+: **Settings → Marketplace**).
+   Marketplace запропонує додати `https://github.com/szheliab/ha-smart-ion` як
+   власний репозиторій (категорія: Integration), після чого встановіть
+   "Smart iON CS-8" і перезапустіть Home Assistant. Для Home Assistant до 2026.11
+   використовуйте [посилання HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=szheliab&repository=ha-smart-ion&category=integration).
 
-   [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=szheliab&repository=ha-smart-ion&category=Integration)
+   [![Open your Home Assistant instance and open this repository in the Home Assistant Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=szheliab&repository=ha-smart-ion&category=integration)
 2. Натисніть **Add integration** або перейдіть у **Settings → Devices &
    Services → Add Integration**, знайдіть "Smart iON CS-8" і запустіть
    майстер налаштування.
@@ -128,8 +129,8 @@ ha-smart-ion/
    кожного налаштованого модуля.
 3. Modbus-з'єднання закривається, а пристрій і сутності модуля видаляються з
    Home Assistant.
-4. За бажанням видаліть інтеграцію з HACS (**HACS → Smart iON CS-8 →
-   Remove**) або теку `config/custom_components/smart_ion`, якщо вона була
+4. За бажанням видаліть інтеграцію з Marketplace (**Settings → Marketplace → Smart iON CS-8 →
+   Remove**; у старіших версіях **HACS → Smart iON CS-8 → Remove**) або теку `config/custom_components/smart_ion`, якщо вона була
    встановлена вручну, і перезапустіть Home Assistant.
 
 Видалення інтеграції не змінює жодних налаштувань, збережених у модулі.

@@ -2,7 +2,7 @@
 The Smart iON CS-8 custom integration.
 
 Vendorizes the ``smart_ion`` device model (see ``device.py``) so this
-integration is self-contained and testable via HACS today, without depending
+integration is self-contained and testable via the Marketplace today, without depending
 on Home Assistant's not-yet-released shared ``modbus_connection`` integration.
 It owns its Modbus connection directly and closes it on unload.
 """
