@@ -10,6 +10,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from modbus_connection import ModbusError, ModbusTimeoutError
 
+from .connection import connection_label
 from .const import (
     COMMUNICATION_HISTORY_POLLS,
     DIAGNOSTIC_UPDATE_EVERY_POLLS,
@@ -130,7 +131,8 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
             # keep hogging the shared bus with timeouts.
             self.update_interval = UNREACHABLE_SCAN_INTERVAL
             hint = f" ({TIMEOUT_HINT})" if isinstance(err, ModbusTimeoutError) else ""
-            msg = f"Error communicating with Smart iON CS-8: {err}{hint}"
+            endpoint = connection_label(self.config_entry.data)
+            msg = f"Error communicating with Smart iON CS-8 at {endpoint}: {err}{hint}"
             raise UpdateFailed(msg) from err
         self._recent_polls.append(True)
         self._had_success = True

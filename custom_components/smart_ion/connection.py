@@ -67,6 +67,13 @@ def connection_key(data: Mapping[str, Any]) -> str:
     return f"tcp:{data[CONF_HOST]}:{data[CONF_PORT]}:{data[CONF_FRAMER]}"
 
 
+def connection_label(data: Mapping[str, Any]) -> str:
+    """Return a human-readable endpoint ("192.168.88.15:502" or the serial port)."""
+    if data[CONF_TRANSPORT] == TRANSPORT_SERIAL:
+        return str(data[CONF_DEVICE])
+    return f"{data[CONF_HOST]}:{data[CONF_PORT]}"
+
+
 @dataclass
 class _SharedConnection:
     """One physical-bus connection and the config entries using it."""

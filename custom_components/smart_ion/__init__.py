@@ -9,13 +9,18 @@ It owns its Modbus connection directly and closes it on unload.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from homeassistant.const import Platform
 from homeassistant.exceptions import ConfigEntryNotReady
 from modbus_connection import ModbusError
 
-from .connection import async_get_connection, async_release_connection
+from .connection import (
+    async_get_connection,
+    async_release_connection,
+    connection_label,
+)
 from .const import CONF_DELAY, CONF_TIMEOUT, CONF_UNIT_ID, MESSAGE_SPACING
 from .coordinator import SmartIonCoordinator
 from .data import SmartIonConfigEntry, SmartIonRuntimeData
@@ -24,6 +29,8 @@ from .device import SmartIonCS8
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
     from modbus_connection import ModbusUnit
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -52,6 +59,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> 
     requests are then serialized on the half-duplex RS-485 bus instead of
     colliding.
     """
+    endpoint = connection_label(entry.data)
+    _LOGGER.info(
+        "Setting up '%s': unit %s via %s",
+        entry.title,
+        entry.data[CONF_UNIT_ID],
+        endpoint,
+    )
     connection = async_get_connection(hass, entry.entry_id, entry.data)
     unit = connection.for_unit(int(entry.data[CONF_UNIT_ID]))
     unit.require_timeout(float(entry.data[CONF_TIMEOUT]))
@@ -61,7 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> 
         await connection.connect()
     except (ModbusError, OSError) as err:
         await _async_release(hass, entry, unit)
-        msg = f"Unable to connect to Smart iON CS-8: {err}"
+        msg = f"Unable to connect to Smart iON CS-8 at {endpoint}: {err}"
         raise ConfigEntryNotReady(msg) from err
     device = SmartIonCS8(unit)
     coordinator = SmartIonCoordinator(hass, entry, device, connection)
