@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 from custom_components.smart_ion.const import (
     CONF_UNIT_ID,
@@ -277,3 +278,23 @@ async def test_diagnostics_download(
     assert data["device"]["settings"]["baud_rate_code"] == 3
     assert data["device"]["power_on_save"]["power_on_save_mask"] == 1
     assert len(data["device"]["autooff_timers"]) == 8
+
+
+async def test_failed_polls_count_towards_poll_timing(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_unit: MockModbusUnit
+) -> None:
+    """A slow failed poll (a timeout) shows up in the poll timing."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = config_entry.runtime_data.coordinator
+    mock_unit.fail_requests(ModbusTimeoutError("no reply"))
+    clock = iter([100.0, 105.0])
+    with patch(
+        "custom_components.smart_ion.coordinator.time.monotonic",
+        side_effect=lambda: next(clock, 105.0),
+    ):
+        await coordinator.async_refresh()
+    stats = coordinator.communication_stats
+    assert stats["last_poll_ms"] == 5000.0
+    assert stats["max_poll_ms"] == 5000.0

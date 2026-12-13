@@ -105,15 +105,9 @@ def patch_connection(
     def _build(*_args: object) -> MockModbusConnection:
         return pending.pop(0) if pending else _seeded_connection()
 
-    with (
-        patch(
-            "custom_components.smart_ion.connection.build_connection",
-            side_effect=_build,
-        ),
-        patch(
-            "custom_components.smart_ion.config_flow.build_connection",
-            side_effect=_build,
-        ),
+    with patch(
+        "custom_components.smart_ion.connection.build_connection",
+        side_effect=_build,
     ):
         yield
 

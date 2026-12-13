@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from .connection import async_boards_on_connection, connection_key
+from .connection import async_boards_on_connection
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -42,9 +42,11 @@ async def async_get_config_entry_diagnostics(
     return {
         "entry": {"title": entry.title, "data": dict(entry.data)},
         "connection": {
-            "key": connection_key(entry.data),
+            "key": entry.runtime_data.connection_key,
             "connected": coordinator.connection.connected,
-            "boards_sharing_it": async_boards_on_connection(hass, entry.data),
+            "boards_sharing_it": len(
+                async_boards_on_connection(hass, entry.runtime_data.connection_key)
+            ),
         },
         "communication": coordinator.communication_stats,
         "device": {

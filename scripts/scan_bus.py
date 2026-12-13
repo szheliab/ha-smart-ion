@@ -22,6 +22,11 @@ Tip: disable the smart_ion integration (or stop HA) while scanning. A
 transparent gateway copies every reply to every TCP client, so HA's own
 polling would otherwise show up as noise here.
 
+Every address gets all --tries requests, so an empty address costs
+tries x timeout: a full 1-247 scan with the defaults takes 13 minutes or
+more. Narrow it with --start / --end, or lower --timeout, when you know
+roughly where the boards are.
+
 Usage:
     python3 scan_bus.py 192.168.88.15
     python3 scan_bus.py 192.168.88.15 --start 100 --end 110 --tries 5
@@ -236,9 +241,10 @@ def main() -> None:
                     serials.add(serial.hex("-"))
                 if args.verbose and raw:
                     print(f"  {unit:3d} {status:9s} {raw.hex(' ')}")
+                # No early exit on a missing reply: a board that drops its
+                # first request but answers the next ones is exactly the
+                # FLAKY case this scan exists to find.
                 time.sleep(args.gap)
-                if status == "none" and not args.verbose:
-                    break  # nobody home, don't waste time on retries
             print(f"\r  ... {unit:3d}", end="", flush=True)
 
             good = results.count("ok") + results.count("exception")

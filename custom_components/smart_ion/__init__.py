@@ -18,7 +18,7 @@ from homeassistant.helpers import entity_registry as er
 from modbus_connection import ModbusError
 
 from .connection import (
-    async_get_connection,
+    async_acquire_connection,
     async_release_connection,
     connection_label,
 )
@@ -29,7 +29,6 @@ from .const import (
     CONF_UNIT_ID,
     DATA_FORMATS,
     DOMAIN,
-    MESSAGE_SPACING,
     REMOVED_SENSOR_KEYS,
 )
 from .coordinator import SmartIonCoordinator
@@ -38,7 +37,6 @@ from .device import SmartIonCS8
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from modbus_connection import ModbusUnit
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -49,16 +47,6 @@ PLATFORMS = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
-
-
-async def _async_release(
-    hass: HomeAssistant, entry: SmartIonConfigEntry, unit: ModbusUnit
-) -> None:
-    """Withdraw this board's link requirements and release the shared link."""
-    unit.require_timeout(None)
-    unit.require_connect_delay(None)
-    unit.set_message_spacing(0)
-    await async_release_connection(hass, entry.entry_id, entry.data)
 
 
 def _log_board_summary(entry: SmartIonConfigEntry, device: SmartIonCS8) -> None:
@@ -110,15 +98,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> 
         entry.data[CONF_TIMEOUT],
         entry.data[CONF_DELAY],
     )
-    connection = async_get_connection(hass, entry.entry_id, entry.data)
+    connection, key = async_acquire_connection(hass, entry.entry_id, entry.data)
     unit = connection.for_unit(int(entry.data[CONF_UNIT_ID]))
-    unit.require_timeout(float(entry.data[CONF_TIMEOUT]))
-    unit.require_connect_delay(float(entry.data[CONF_DELAY]))
-    unit.set_message_spacing(MESSAGE_SPACING)
     try:
         await connection.connect()
     except (ModbusError, OSError) as err:
-        await _async_release(hass, entry, unit)
+        await async_release_connection(hass, entry.entry_id, key)
         msg = f"Unable to connect to Smart iON CS-8 at {endpoint}: {err}"
         raise ConfigEntryNotReady(msg) from err
     device = SmartIonCS8(unit)
@@ -128,12 +113,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) -> 
         await coordinator.async_config_entry_first_refresh()
     except BaseException:
         # Setup is aborting: do not leak this board's claim on the connection.
-        await _async_release(hass, entry, unit)
+        await async_release_connection(hass, entry.entry_id, key)
         raise
 
     _log_board_summary(entry, device)
     entry.runtime_data = SmartIonRuntimeData(
-        connection=connection, coordinator=coordinator
+        connection=connection, connection_key=key, coordinator=coordinator
     )
     _async_remove_retired_sensors(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -144,5 +129,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: SmartIonConfigEntry) ->
     """Unload a config entry; the last board on a bus closes the connection."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await _async_release(hass, entry, entry.runtime_data.coordinator.device.unit)
+        await async_release_connection(
+            hass, entry.entry_id, entry.runtime_data.connection_key
+        )
     return unloaded

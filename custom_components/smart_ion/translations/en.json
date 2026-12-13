@@ -97,7 +97,8 @@
     "error": {
       "cannot_connect": "Could not open the connection. Check the gateway address and port (or the serial port path) and that the gateway is powered and reachable.",
       "no_response": "The connection opened, but the board did not answer. Check the board's Modbus address, that its baud rate and data format (9600 8N2 by default) match the gateway, and the RS-485 A/B wiring.",
-      "invalid_response": "Something answered, but not with a valid reply. Check that the gateway protocol chosen here matches the gateway mode, that no other client is talking to the gateway, and the baud rate."
+      "invalid_response": "Something answered, but not with a valid reply. Check that the gateway protocol chosen here matches the gateway mode, that no other client is talking to the gateway, and the baud rate.",
+      "serial_settings_mismatch": "Other boards already set up on this serial port use a different baud rate or data format. A serial port is opened once, so all boards on one bus must use the same settings. To change them for the whole bus, disable the other boards on this port, reconfigure each board, then enable them again."
     },
     "abort": {
       "already_configured": "This Smart iON CS-8 board is already configured."

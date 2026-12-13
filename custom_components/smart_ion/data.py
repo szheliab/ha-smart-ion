@@ -20,4 +20,7 @@ class SmartIonRuntimeData:
     """Runtime data for one Smart iON CS-8 config entry."""
 
     connection: PymodbusConnection
+    # The bus key the connection was claimed under. Unload releases this key,
+    # not one recomputed from entry data that a reconfigure already changed.
+    connection_key: str
     coordinator: SmartIonCoordinator

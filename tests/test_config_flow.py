@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import pytest
 from custom_components.smart_ion.const import (
@@ -19,12 +20,13 @@ from modbus_connection import (
     ModbusProtocolError,
     ModbusTimeoutError,
 )
+from modbus_connection.mock import MockModbusConnection
 
-from .conftest import TCP_INPUT, UNIT_ID
+from .conftest import TCP_INPUT, UNIT_ID, _seeded_connection
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from modbus_connection.mock import MockModbusConnection, MockModbusUnit
+    from modbus_connection.mock import MockModbusUnit
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 SERIAL_INPUT = {
@@ -225,3 +227,141 @@ async def test_tcp_form_defaults_to_modbus_tcp(hass: HomeAssistant) -> None:
     result = await _start(hass, TRANSPORT_TCP)
     defaults = result["data_schema"]({"host": "192.0.2.10"})
     assert defaults["framer"] == "socket"
+
+
+async def test_reconfigure_to_another_gateway_closes_the_old_connection(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """The reload releases the bus the entry was set up on, not the new one."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert mock_connection.connected
+
+    result = await _reconfigure(hass, config_entry, "reconfigure_tcp")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**TCP_INPUT, "host": "192.0.2.20"}
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert not mock_connection.connected
+    assert list(hass.data[DOMAIN]) == ["tcp:192.0.2.20:502:rtu"]
+    assert config_entry.runtime_data.connection is not mock_connection
+
+
+@pytest.fixture
+def serial_entry() -> MockConfigEntry:
+    """A serial config entry for the seeded board."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title=f"Smart iON CS-8 ({UNIT_ID})",
+        unique_id=f"serial_/dev/ttyUSB0_{UNIT_ID}",
+        data={**SERIAL_INPUT, CONF_TRANSPORT: TRANSPORT_SERIAL},
+    )
+
+
+async def test_new_board_cannot_use_other_serial_settings_on_a_live_port(
+    hass: HomeAssistant,
+    serial_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A port is opened once: a second board must match its settings."""
+    serial_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(serial_entry.entry_id)
+    await hass.async_block_till_done()
+    mock_connection.for_unit(8).load_raw({"coil": {0: True}})
+
+    result = await _start(hass, TRANSPORT_SERIAL)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_INPUT, "unit_id": 8, "baudrate": 19200}
+    )
+    assert result["errors"] == {"base": "serial_settings_mismatch"}
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_INPUT, "unit_id": 8}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_reconfigure_cannot_change_serial_settings_under_other_boards(
+    hass: HomeAssistant,
+    serial_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """One board cannot move a port other boards are still using."""
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    mock_connection.for_unit(8).load_raw({"coil": {0: True}})
+    other = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id="serial_/dev/ttyUSB0_8",
+        data={**serial_entry.data, "unit_id": 8},
+    )
+    for entry in (serial_entry, other):
+        entry.add_to_hass(hass)
+        assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await _reconfigure(hass, serial_entry, "reconfigure_serial")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_INPUT, "baudrate": 19200}
+    )
+    assert result["errors"] == {"base": "serial_settings_mismatch"}
+    assert serial_entry.data["baudrate"] == 9600
+    assert serial_entry.state is config_entries.ConfigEntryState.LOADED
+
+
+async def test_reconfigure_serial_settings_probes_a_fresh_connection(
+    hass: HomeAssistant,
+    serial_entry: MockConfigEntry,
+    mock_connection: MockModbusConnection,
+) -> None:
+    """A lone board is unloaded so the new baud rate is really tested."""
+    serial_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(serial_entry.entry_id)
+    await hass.async_block_till_done()
+
+    result = await _reconfigure(hass, serial_entry, "reconfigure_serial")
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {**SERIAL_INPUT, "baudrate": 19200}
+    )
+    await hass.async_block_till_done()
+    assert result["reason"] == "reconfigure_successful"
+    assert not mock_connection.connected  # the old port handle was closed
+    assert serial_entry.data["baudrate"] == 19200
+    assert serial_entry.state is config_entries.ConfigEntryState.LOADED
+    assert serial_entry.runtime_data.connection is not mock_connection
+
+
+async def test_failed_serial_reconfigure_restores_the_board(
+    hass: HomeAssistant, serial_entry: MockConfigEntry
+) -> None:
+    """If the new serial settings do not work, the board runs on as before."""
+    serial_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(serial_entry.entry_id)
+    await hass.async_block_till_done()
+
+    # Only the probe's fresh connection is dead (wrong baud rate); the port
+    # works again once the board is set up with its old settings.
+    dead = MockModbusConnection()
+    dead.for_unit(UNIT_ID).fail_requests(ModbusTimeoutError("silence"))
+    builds = [dead]
+
+    def _build(*_args: object) -> MockModbusConnection:
+        return builds.pop(0) if builds else _seeded_connection()
+
+    result = await _reconfigure(hass, serial_entry, "reconfigure_serial")
+    with patch(
+        "custom_components.smart_ion.connection.build_connection", side_effect=_build
+    ):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {**SERIAL_INPUT, "baudrate": 19200}
+        )
+    await hass.async_block_till_done()
+    assert result["errors"] == {"base": "no_response"}
+    assert serial_entry.data["baudrate"] == 9600
+    assert serial_entry.state is config_entries.ConfigEntryState.LOADED

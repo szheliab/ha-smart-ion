@@ -273,3 +273,20 @@ async def test_retired_sensors_are_removed_from_the_registry(
             "sensor", DOMAIN, f"{config_entry.entry_id}_{key}"
         )
     assert hass.states.get(_entity_id(hass, "number", "_debounce_duration_ms"))
+
+
+@pytest.mark.usefixtures("loaded")
+async def test_communication_sensor_keeps_updating_while_board_is_down(
+    hass: HomeAssistant, mock_unit: MockModbusUnit
+) -> None:
+    """Failures after the board went unavailable still reach the sensor."""
+    entity_id = _entity_id(hass, "sensor", "_communication_success_rate")
+    mock_unit.fail_requests(ModbusTimeoutError("first"))
+    await _poll(hass)
+    await _poll(hass)
+    down = hass.states.get(entity_id)
+    mock_unit.fail_requests(ModbusTimeoutError("later"))
+    await _poll(hass)
+    still_down = hass.states.get(entity_id)
+    assert int(still_down.state) < int(down.state)
+    assert "later" in still_down.attributes["last_error"]

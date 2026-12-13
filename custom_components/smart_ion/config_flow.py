@@ -26,7 +26,15 @@ from modbus_connection import (
     ModbusTimeoutError,
 )
 
-from .connection import async_peek_connection, build_connection, connection_label
+from .connection import (
+    async_acquire_connection,
+    async_boards_on_connection,
+    async_live_line_settings,
+    async_release_connection,
+    connection_key,
+    connection_label,
+    line_settings,
+)
 from .const import (
     CONF_BAUDRATE,
     CONF_BYTESIZE,
@@ -183,17 +191,37 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         Check that a board answers on ``data``'s bus.
 
-        Reuses the connection of boards already set up on the same gateway, so
-        probing never opens a second link that would see their traffic.
+        The probe claims the bus through the shared registry like a board
+        does: it reuses the connection of boards already set up on the same
+        gateway (a second link would see their traffic), a board unloading
+        meanwhile cannot close the link under it, and two probes at once end
+        up on one connection.
         """
-        shared = async_peek_connection(self.hass, data)
-        connection = shared or build_connection(data)
+        connection, key = async_acquire_connection(
+            self.hass, f"probe:{self.flow_id}", data, probe=True
+        )
         try:
             await connection.connect()
             await connection.for_unit(int(data[CONF_UNIT_ID])).read_coils(0, 1)
         finally:
-            if shared is None:
-                await connection.close()
+            await async_release_connection(self.hass, f"probe:{self.flow_id}", key)
+
+    def _serial_settings_conflict(
+        self, data: dict[str, Any], *, own_entry_id: str | None = None
+    ) -> bool:
+        """
+        Return True if other boards hold ``data``'s port open differently.
+
+        A serial port is opened once, so a probe through the live connection
+        would test the old baud rate and data format, not the ones entered.
+        A board reconfiguring itself is not a conflict when it is the only
+        one on the port: it is unloaded for the probe instead.
+        """
+        live = async_live_line_settings(self.hass, data)
+        if live is None or live == line_settings(data):
+            return False
+        others = async_boards_on_connection(self.hass, connection_key(data))
+        return bool(others - {own_entry_id})
 
     @staticmethod
     def _probe_failed(data: dict[str, Any], err: Exception) -> str:
@@ -224,15 +252,17 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
 
             data = {**user_input, CONF_TRANSPORT: transport}
-            try:
-                await self._async_probe(data)
-            except (ModbusError, OSError, ValueError) as err:
-                errors["base"] = self._probe_failed(data, err)
+            if self._serial_settings_conflict(data):
+                errors["base"] = "serial_settings_mismatch"
             else:
-                return self.async_create_entry(
-                    title=f"Smart iON CS-8 ({unit_id})",
-                    data={**user_input, CONF_TRANSPORT: transport},
-                )
+                try:
+                    await self._async_probe(data)
+                except (ModbusError, OSError, ValueError) as err:
+                    errors["base"] = self._probe_failed(data, err)
+                else:
+                    return self.async_create_entry(
+                        title=f"Smart iON CS-8 ({unit_id})", data=data
+                    )
         return self.async_show_form(
             step_id=transport, data_schema=schema, errors=errors
         )
@@ -283,21 +313,50 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             if duplicate is not None and duplicate.entry_id != entry.entry_id:
                 return self.async_abort(reason="already_configured")
 
-            try:
-                await self._async_probe(merged)
-            except (ModbusError, OSError, ValueError) as err:
-                errors["base"] = self._probe_failed(merged, err)
+            if self._serial_settings_conflict(merged, own_entry_id=entry.entry_id):
+                errors["base"] = "serial_settings_mismatch"
             else:
-                return self.async_update_reload_and_abort(
-                    entry,
-                    unique_id=new_unique_id,
-                    data_updates=merged,
-                )
+                error = await self._async_probe_for_reconfigure(entry, merged)
+                if error is None:
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        unique_id=new_unique_id,
+                        data_updates=merged,
+                    )
+                errors["base"] = error
         return self.async_show_form(
             step_id=f"reconfigure_{transport}",
             data_schema=schema,
             errors=errors,
         )
+
+    async def _async_probe_for_reconfigure(
+        self, entry: ConfigEntry, merged: dict[str, Any]
+    ) -> str | None:
+        """
+        Probe new connection details for a loaded entry; return a form error.
+
+        If this board alone holds a serial port open and its baud rate or
+        data format changes, the live connection cannot test the new values.
+        The board is unloaded so the probe opens the port afresh, and set up
+        again with its old settings if the probe fails.
+        """
+        live = async_live_line_settings(self.hass, merged)
+        holders = async_boards_on_connection(self.hass, connection_key(merged))
+        unload = (
+            live is not None
+            and live != line_settings(merged)
+            and entry.entry_id in holders
+        )
+        if unload and not await self.hass.config_entries.async_unload(entry.entry_id):
+            unload = False
+        try:
+            await self._async_probe(merged)
+        except (ModbusError, OSError, ValueError) as err:
+            if unload:
+                await self.hass.config_entries.async_setup(entry.entry_id)
+            return self._probe_failed(merged, err)
+        return None
 
     async def async_step_reconfigure_tcp(
         self, user_input: dict[str, Any] | None = None

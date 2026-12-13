@@ -268,7 +268,7 @@ and the values of all registers.
 #### Finding boards on the bus
 
 [`scripts/scan_bus.py`](scripts/scan_bus.py) walks the addresses behind a
-gateway and shows which ones answer. It needs only `python3`. Disable the
+gateway and shows which ones answer. It needs only `python3`. A full 1–247 scan takes 13 minutes or more, so narrow the range with `--start` / `--end`. Disable the
 integration or stop Home Assistant while scanning.
 
 ```bash

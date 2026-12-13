@@ -160,6 +160,9 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
             self._force_diagnostics_refresh = (
                 self._force_diagnostics_refresh or refresh_diagnostics
             )
+            # Slow polls are mostly the failed ones (a timeout), so they count
+            # towards the poll timing as well.
+            self._record_poll_duration(started)
             self._consecutive_failures += 1
             self._failed_polls += 1
             self._recent_polls.append(False)
@@ -176,7 +179,7 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
                     "%s: poll failed after %.0f ms (%s); keeping the last values "
                     "(success rate %s%%)",
                     self.label,
-                    (time.monotonic() - started) * 1000,
+                    self._last_poll_ms,
                     self.last_error,
                     self.communication_success_rate,
                 )
@@ -195,9 +198,13 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
                 f"retrying every {UNREACHABLE_SCAN_INTERVAL.total_seconds():.0f} s): "
                 f"{self.last_error}{hint}"
             )
+            if not self.last_update_success:
+                # The base class only notifies listeners when availability
+                # changes, so a board that stays down would freeze the
+                # always-available communication sensor at its first failure.
+                self.async_update_listeners()
             raise UpdateFailed(msg) from err
-        self._last_poll_ms = round((time.monotonic() - started) * 1000, 1)
-        self._max_poll_ms = max(self._max_poll_ms or 0.0, self._last_poll_ms)
+        self._record_poll_duration(started)
         if self._unreachable_since is not None:
             _LOGGER.info(
                 "%s is answering again after %.0f s (%d failed polls in a row)",
@@ -217,6 +224,11 @@ class SmartIonCoordinator(DataUpdateCoordinator[SmartIonCS8]):
         self._consecutive_failures = 0
         self.update_interval = SCAN_INTERVAL
         return self.device
+
+    def _record_poll_duration(self, started: float) -> None:
+        """Remember how long the poll that began at ``started`` took."""
+        self._last_poll_ms = round((time.monotonic() - started) * 1000, 1)
+        self._max_poll_ms = max(self._max_poll_ms or 0.0, self._last_poll_ms)
 
     async def _async_reconnect_if_down(self) -> None:
         """Re-open the shared link if it dropped; never raises."""
