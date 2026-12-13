@@ -13,13 +13,18 @@ from custom_components.smart_ion.const import (
 )
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
-from modbus_connection import ModbusError
+from modbus_connection import (
+    IllegalFunctionError,
+    ModbusError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+)
 
 from .conftest import TCP_INPUT, UNIT_ID
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
-    from modbus_connection.mock import MockModbusUnit
+    from modbus_connection.mock import MockModbusConnection, MockModbusUnit
     from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 SERIAL_INPUT = {
@@ -171,3 +176,52 @@ async def test_reconfigure_aborts_on_duplicate(
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "already_configured"
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        (ModbusTimeoutError("silence"), "no_response"),
+        (ModbusProtocolError("bad crc"), "invalid_response"),
+        (IllegalFunctionError("nope"), "invalid_response"),
+    ],
+)
+async def test_probe_error_tells_where_to_look(
+    hass: HomeAssistant,
+    mock_unit: MockModbusUnit,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    expected: str,
+) -> None:
+    """A silent board and a garbled reply get their own error, and are logged."""
+    mock_unit.fail_requests(error)
+    result = await _start(hass, TRANSPORT_TCP)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], TCP_INPUT
+    )
+    assert result["errors"] == {"base": expected}
+    assert f"Probe of unit {UNIT_ID} via 192.0.2.10:502 failed" in caplog.text
+    assert type(error).__name__ in caplog.text
+
+
+async def test_unreachable_gateway_is_cannot_connect(
+    hass: HomeAssistant, mock_connection: MockModbusConnection
+) -> None:
+    """A connection that cannot be opened is reported as such."""
+
+    async def _refused() -> None:
+        raise OSError("refused")
+
+    mock_connection.connect = _refused  # type: ignore[method-assign]
+    result = await _start(hass, TRANSPORT_TCP)
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], TCP_INPUT
+    )
+    assert result["errors"] == {"base": "cannot_connect"}
+
+
+async def test_tcp_form_defaults_to_modbus_tcp(hass: HomeAssistant) -> None:
+    """The recommended gateway mode (framer "socket") is preselected."""
+    result = await _start(hass, TRANSPORT_TCP)
+    defaults = result["data_schema"]({"host": "192.0.2.10"})
+    assert defaults["framer"] == "socket"

@@ -43,6 +43,14 @@ def auto_enable_custom_integrations(enable_custom_integrations: None) -> None:
     """Allow Home Assistant to load the integration under test."""
 
 
+def _string_registers(address: int, text: str, count: int) -> dict[int, int]:
+    """Encode ``text`` as NUL-padded big-endian ASCII input registers."""
+    raw = text.encode("ascii").ljust(count * 2, b"\x00")
+    return {
+        address + i: int.from_bytes(raw[2 * i : 2 * i + 2], "big") for i in range(count)
+    }
+
+
 def _seeded_connection() -> MockModbusConnection:
     """An in-memory Modbus connection with a seeded CS-8 board on unit 7."""
     connection = MockModbusConnection()
@@ -59,6 +67,11 @@ def _seeded_connection() -> MockModbusConnection:
                 0x0302: 0b0000_0010,
                 0x0401: 0b0000_0001,
                 0x0404: 0b0000_0100,
+            },
+            "input": {
+                **_string_registers(0x00C0, "CS-8", 10),
+                **_string_registers(0x00BB, "SN12345", 5),
+                **_string_registers(0x00CC, "1.74", 2),
             },
         }
     )

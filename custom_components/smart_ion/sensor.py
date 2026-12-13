@@ -6,15 +6,19 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 
+from .const import BAUD_RATES, DATA_FORMATS
 from .entity import SmartIonEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -28,139 +32,77 @@ class SmartIonSensorDescription(SensorEntityDescription):
 
     field: str
     source: str
-    value_map: dict[int, int | str] | None = None
+    value_map: Mapping[int, int | str] | None = None
+    entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
+    entity_registry_enabled_default: bool = False
 
+
+# Everything below is bus/board troubleshooting data: useful when something is
+# wrong, noise on a normal day. With several boards per gateway it adds up
+# fast, so these start disabled and are enabled per entity when needed.
+# Module name, serial number and firmware live on the device card instead
+# (see ``entity.py``); debounce / long-press are the ``number`` entities.
+_COUNTERS = ("request_count", "no_response_count", "error_count", "crc_error_count")
 
 DESCRIPTIONS: tuple[SmartIonSensorDescription, ...] = (
     SmartIonSensorDescription(
-        key="module_name",
-        name="Module name",
-        field="module_name",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="serial_number",
-        name="Serial number",
-        field="serial_number",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="firmware_version",
-        name="Firmware version",
-        field="firmware_version",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
         key="uptime",
-        name="Uptime",
+        translation_key="uptime",
         field="uptime",
         source="diagnostics",
-        native_unit_of_measurement="s",
-        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
     ),
-    SmartIonSensorDescription(
-        key="request_count",
-        name="Request count",
-        field="request_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="no_response_count",
-        name="No-response count",
-        field="no_response_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="error_count",
-        name="Error count",
-        field="error_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="crc_error_count",
-        name="CRC error count",
-        field="crc_error_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
+    *(
+        SmartIonSensorDescription(
+            key=key,
+            translation_key=key,
+            field=key,
+            source="diagnostics",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        )
+        for key in _COUNTERS
     ),
     SmartIonSensorDescription(
         key="address",
-        name="Module address",
+        translation_key="address",
         field="address",
         source="settings",
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SmartIonSensorDescription(
         key="baud_rate_code",
-        name="Baud rate",
+        translation_key="baud_rate",
         field="baud_rate_code",
         source="settings",
         native_unit_of_measurement="baud",
-        value_map={
-            1: 2400,
-            2: 4800,
-            3: 9600,
-            4: 14400,
-            5: 19200,
-            6: 28800,
-            7: 38400,
-            8: 57600,
-            9: 115200,
-        },
-        entity_category=EntityCategory.DIAGNOSTIC,
+        value_map=BAUD_RATES,
     ),
     SmartIonSensorDescription(
         key="data_format_code",
-        name="Data format",
+        translation_key="data_format",
         field="data_format_code",
         source="settings",
-        value_map={
-            1: "8N1",
-            2: "8N2",
-            3: "8E1",
-            4: "8O1",
-        },
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="debounce_duration_ms",
-        name="Debounce duration",
-        field="debounce_duration_ms",
-        source="settings",
-        native_unit_of_measurement="ms",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="long_press_threshold_ms",
-        name="Long press threshold",
-        field="long_press_threshold_ms",
-        source="settings",
-        native_unit_of_measurement="ms",
-        entity_category=EntityCategory.DIAGNOSTIC,
+        value_map=DATA_FORMATS,
     ),
     *(
         SmartIonSensorDescription(
             key=f"autooff_relay_{index}_raw",
-            name=f"AutoOff Relay {index} Raw",
+            translation_key="autooff_raw",
+            translation_placeholders={"relay": str(index)},
             field=f"autooff_relay_{index}_raw",
             source="autooff_timers",
-            entity_category=EntityCategory.DIAGNOSTIC,
         )
         for index in range(1, 9)
     ),
     *(
         SmartIonSensorDescription(
             key=f"delay_relay_{index}_raw",
-            name=f"Delay Relay {index} Raw",
+            translation_key="delay_raw",
+            translation_placeholders={"relay": str(index)},
             field=f"delay_relay_{index}_raw",
             source="delay_timers",
-            entity_category=EntityCategory.DIAGNOSTIC,
         )
         for index in range(1, 9)
     ),

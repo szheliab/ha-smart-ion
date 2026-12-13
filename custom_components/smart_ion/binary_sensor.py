@@ -30,7 +30,8 @@ class SmartIonBinarySensorDescription(BinarySensorEntityDescription):
 DESCRIPTIONS = tuple(
     SmartIonBinarySensorDescription(
         key=f"di_{index}",
-        name=f"DI {index}",
+        translation_key="input",
+        translation_placeholders={"input": str(index)},
         field=f"di_{index}",
     )
     for index in range(1, 9)

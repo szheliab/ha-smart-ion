@@ -72,7 +72,8 @@ class SmartIonInputModeSelect(SmartIonEntity, SelectEntity):
         await self.coordinator.async_write(
             lambda: self.coordinator.device.async_set_input_mode(
                 self._index, state=option == OPTION_STATE
-            )
+            ),
+            f"input {self._index} switch type = {option}",
         )
         self.coordinator.request_diagnostics_refresh()
         await self.coordinator.async_request_refresh()
@@ -111,7 +112,8 @@ class SmartIonPowerOnSelect(SmartIonEntity, SelectEntity):
             msg = "This board's firmware does not support power-on state 'on'."
             raise ServiceValidationError(msg)
         await self.coordinator.async_write(
-            lambda: self.coordinator.device.async_set_power_on(self._index, option)
+            lambda: self.coordinator.device.async_set_power_on(self._index, option),
+            f"relay {self._index} power-on behavior = {option}",
         )
         self.coordinator.request_diagnostics_refresh()
         await self.coordinator.async_request_refresh()

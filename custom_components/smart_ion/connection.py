@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -28,6 +29,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from homeassistant.core import HomeAssistant
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def build_connection(data: Mapping[str, Any]) -> PymodbusConnection:
@@ -95,7 +98,9 @@ def async_get_connection(
     shared = registry.get(key)
     if shared is None:
         shared = registry[key] = _SharedConnection(build_connection(data))
+        _LOGGER.debug("Created Modbus connection %s", key)
     shared.entry_ids.add(entry_id)
+    _LOGGER.debug("Connection %s now serves %d board(s)", key, len(shared.entry_ids))
     return shared.connection
 
 
@@ -117,6 +122,17 @@ async def async_release_connection(
     if shared is None:
         return
     shared.entry_ids.discard(entry_id)
-    if not shared.entry_ids:
-        del registry[key]
-        await shared.connection.close()
+    if shared.entry_ids:
+        _LOGGER.debug(
+            "Connection %s still serves %d board(s)", key, len(shared.entry_ids)
+        )
+        return
+    del registry[key]
+    await shared.connection.close()
+    _LOGGER.debug("Closed Modbus connection %s: no boards left on it", key)
+
+
+def async_boards_on_connection(hass: HomeAssistant, data: Mapping[str, Any]) -> int:
+    """Return how many config entries share ``data``'s bus connection."""
+    shared = _registry(hass).get(connection_key(data))
+    return len(shared.entry_ids) if shared else 0

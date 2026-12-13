@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING
 
 from custom_components.smart_ion.const import (
@@ -10,11 +11,15 @@ from custom_components.smart_ion.const import (
     SCAN_INTERVAL,
     UNREACHABLE_SCAN_INTERVAL,
 )
+from custom_components.smart_ion.diagnostics import (
+    async_get_config_entry_diagnostics,
+)
 from homeassistant.config_entries import ConfigEntryState
-from modbus_connection import ModbusError
+from modbus_connection import ModbusError, ModbusTimeoutError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 if TYPE_CHECKING:
+    import pytest
     from homeassistant.core import HomeAssistant
     from modbus_connection.mock import MockModbusConnection, MockModbusUnit
 
@@ -163,3 +168,112 @@ async def test_failure_with_closed_connection_is_not_unexpected(
         await coordinator.async_refresh()
     assert not coordinator.last_update_success
     assert type(coordinator.last_exception).__name__ == "UpdateFailed"
+
+
+async def test_setup_logs_what_the_board_reported(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Setup logs the board's identity and serial settings once."""
+    caplog.set_level(logging.INFO)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    assert "'Smart iON CS-8 (7)' is ready" in caplog.text
+    assert "firmware 1.74" in caplog.text
+    assert "9600 baud, 8N2" in caplog.text
+    assert "(register 0x0404) is supported" in caplog.text
+
+
+async def test_logs_name_the_board_when_it_drops_and_recovers(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_unit: MockModbusUnit,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Going unavailable and coming back are each logged once, with the unit."""
+    caplog.set_level(logging.DEBUG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = config_entry.runtime_data.coordinator
+    caplog.clear()
+
+    mock_unit.fail_requests(ModbusTimeoutError("no reply"))
+    await coordinator.async_refresh()
+    assert "unit 7 @ 192.0.2.10:502: poll failed" in caplog.text
+    assert "keeping the last values" in caplog.text
+    assert "is not answering" not in caplog.text
+
+    for _ in range(3):
+        await coordinator.async_refresh()
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1  # not once per failed poll
+    assert "unit 7 at 192.0.2.10:502 is not answering" in errors[0].getMessage()
+    assert "RS-485 A/B wiring" in errors[0].getMessage()
+
+    mock_unit.fail_requests(None)
+    await coordinator.async_refresh()
+    assert "unit 7 @ 192.0.2.10:502 is answering again after" in caplog.text
+    assert "(4 failed polls in a row)" in caplog.text
+    assert "unit 7 @ 192.0.2.10:502: poll ok in" in caplog.text
+
+
+async def test_write_retry_is_logged(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    mock_unit: MockModbusUnit,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A retried write says what was written and that it was retried."""
+    caplog.set_level(logging.DEBUG)
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    real = mock_unit.write_coil
+    calls = 0
+
+    async def flaky(address: int, value: bool) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ModbusError("noise")
+        await real(address, value)
+
+    mock_unit.write_coil = flaky  # type: ignore[method-assign]
+    await config_entry.runtime_data.coordinator.async_write_relay("relay_2", value=True)
+    assert "unit 7 @ 192.0.2.10:502: writing relay_2 -> on" in caplog.text
+    assert "reconnecting and retrying once" in caplog.text
+    assert "retry of relay_2 -> on succeeded" in caplog.text
+
+
+async def test_diagnostics_download(
+    hass: HomeAssistant, config_entry: MockConfigEntry, mock_unit: MockModbusUnit
+) -> None:
+    """The diagnostics carry settings, link state, stats and register values."""
+    config_entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    coordinator = config_entry.runtime_data.coordinator
+    mock_unit.fail_requests(ModbusTimeoutError("no reply"))
+    await coordinator.async_refresh()
+
+    data = await async_get_config_entry_diagnostics(hass, config_entry)
+    assert data["entry"]["data"][CONF_UNIT_ID] == 7
+    assert data["connection"] == {
+        "key": "tcp:192.0.2.10:502:rtu",
+        "connected": True,
+        "boards_sharing_it": 1,
+    }
+    assert data["communication"]["polls"] == 2
+    assert data["communication"]["failed_polls"] == 1
+    assert data["communication"]["success_rate_percent"] == 50
+    assert "no reply" in data["communication"]["last_error"]
+    assert data["communication"]["last_poll_ms"] is not None
+    assert data["device"]["supports_power_on_state"] is True
+    assert data["device"]["relays"]["relay_1"] is True
+    assert data["device"]["diagnostics"]["firmware_version"] == "1.74"
+    assert data["device"]["settings"]["baud_rate_code"] == 3
+    assert data["device"]["power_on_save"]["power_on_save_mask"] == 1
+    assert len(data["device"]["autooff_timers"]) == 8

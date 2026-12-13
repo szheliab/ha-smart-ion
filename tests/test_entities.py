@@ -4,14 +4,20 @@ from __future__ import annotations
 
 from datetime import timedelta
 from typing import TYPE_CHECKING
+from unittest.mock import PropertyMock, patch
 
 import pytest
+from custom_components.smart_ion.const import DOMAIN, REMOVED_SENSOR_KEYS
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from modbus_connection import ModbusError, ModbusTimeoutError
 from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from homeassistant.core import HomeAssistant
     from modbus_connection.mock import MockModbusUnit
     from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -25,14 +31,22 @@ async def loaded(hass: HomeAssistant, config_entry: MockConfigEntry) -> None:
     await hass.async_block_till_done()
 
 
+@pytest.fixture
+def entity_registry_enabled_by_default() -> Generator[None]:
+    """Register every entity enabled, including the off-by-default ones."""
+    with patch(
+        "homeassistant.helpers.entity.Entity.entity_registry_enabled_default",
+        new_callable=PropertyMock(return_value=True),
+    ):
+        yield
+
+
 async def _poll(hass: HomeAssistant) -> None:
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=60))
     await hass.async_block_till_done()
 
 
 def _entity_id(hass: HomeAssistant, domain: str, unique_suffix: str) -> str:
-    from homeassistant.helpers import entity_registry as er
-
     registry = er.async_get(hass)
     entries = [
         e
@@ -61,12 +75,6 @@ async def test_entities_reflect_device_state(hass: HomeAssistant) -> None:
     assert (
         hass.states.get(_entity_id(hass, "select", "_input_2_switch_type")).state
         == "state"
-    )
-    assert (
-        hass.states.get(_entity_id(hass, "sensor", "_baud_rate_code")).state == "9600"
-    )
-    assert (
-        hass.states.get(_entity_id(hass, "sensor", "_data_format_code")).state == "8N2"
     )
 
 
@@ -192,3 +200,76 @@ async def test_communication_success_rate_tracks_failed_polls(
     mock_unit.fail_requests(None)
     await _poll(hass)
     assert int(hass.states.get(entity_id).state) > int(state.state)
+
+
+@pytest.mark.usefixtures("loaded")
+async def test_only_communication_sensor_is_enabled_by_default(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Troubleshooting sensors are registered but start disabled."""
+    registry = er.async_get(hass)
+    sensors = [
+        e
+        for e in er.async_entries_for_config_entry(registry, config_entry.entry_id)
+        if e.domain == "sensor"
+    ]
+    enabled = {e.unique_id for e in sensors if e.disabled_by is None}
+    assert enabled == {f"{config_entry.entry_id}_communication_success_rate"}
+    disabled = [e for e in sensors if e.disabled_by is not None]
+    # uptime, 4 counters, address, baud rate, data format, 8 + 8 raw timers
+    assert len(disabled) == 24
+    assert all(e.disabled_by is er.RegistryEntryDisabler.INTEGRATION for e in disabled)
+    for key in REMOVED_SENSOR_KEYS:
+        assert not registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{config_entry.entry_id}_{key}"
+        )
+
+
+@pytest.mark.usefixtures("entity_registry_enabled_by_default", "loaded")
+async def test_troubleshooting_sensors_work_once_enabled(hass: HomeAssistant) -> None:
+    """An enabled settings sensor decodes its register."""
+    assert (
+        hass.states.get(_entity_id(hass, "sensor", "_baud_rate_code")).state == "9600"
+    )
+    assert (
+        hass.states.get(_entity_id(hass, "sensor", "_data_format_code")).state == "8N2"
+    )
+    assert hass.states.get(_entity_id(hass, "sensor", "_address")).state == "7"
+
+
+@pytest.mark.usefixtures("loaded")
+async def test_device_card_names_the_board_and_carries_its_identity(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """The device is named after the entry and shows serial and firmware."""
+    (device,) = dr.async_entries_for_config_entry(
+        dr.async_get(hass), config_entry.entry_id
+    )
+    assert device.name == "Smart iON CS-8 (7)"
+    assert device.model == "CS-8"
+    assert device.serial_number == "SN12345"
+    assert device.sw_version == "1.74"
+    state = hass.states.get(_entity_id(hass, "switch", "_relay_1"))
+    assert state.attributes["friendly_name"] == "Smart iON CS-8 (7) Relay 1"
+
+
+async def test_retired_sensors_are_removed_from_the_registry(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """Sensors of earlier versions are dropped; same-key numbers survive."""
+    config_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    for key in REMOVED_SENSOR_KEYS:
+        registry.async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{config_entry.entry_id}_{key}",
+            config_entry=config_entry,
+        )
+    assert await hass.config_entries.async_setup(config_entry.entry_id)
+    await hass.async_block_till_done()
+    for key in REMOVED_SENSOR_KEYS:
+        assert not registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{config_entry.entry_id}_{key}"
+        )
+    assert hass.states.get(_entity_id(hass, "number", "_debounce_duration_ms"))

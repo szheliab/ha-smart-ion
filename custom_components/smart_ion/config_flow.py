@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -15,10 +16,17 @@ from homeassistant.helpers.selector import (
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
+    SelectSelector,
+    SelectSelectorConfig,
 )
-from modbus_connection import ModbusError
+from modbus_connection import (
+    ModbusError,
+    ModbusExceptionError,
+    ModbusProtocolError,
+    ModbusTimeoutError,
+)
 
-from .connection import async_peek_connection, build_connection
+from .connection import async_peek_connection, build_connection, connection_label
 from .const import (
     CONF_BAUDRATE,
     CONF_BYTESIZE,
@@ -44,6 +52,28 @@ from .const import (
     TRANSPORT_TCP,
 )
 
+_LOGGER = logging.getLogger(__name__)
+
+# "socket" first: a gateway in "Modbus TCP to RTU" mode is the recommended
+# setup; "rtu" is for a transparent (RTU-over-TCP) gateway.
+FRAMER_SELECTOR = SelectSelector(
+    SelectSelectorConfig(options=["socket", "rtu"], translation_key="framer")
+)
+
+
+def _probe_error(err: Exception) -> str:
+    """
+    Map a failed probe to the form error that tells the user where to look.
+
+    Order matters: ``ModbusTimeoutError`` is also an ``OSError``.
+    """
+    if isinstance(err, ModbusTimeoutError):
+        return "no_response"
+    if isinstance(err, (ModbusProtocolError, ModbusExceptionError)):
+        return "invalid_response"
+    return "cannot_connect"
+
+
 UNIT_ID_SELECTOR = vol.All(
     NumberSelector(
         NumberSelectorConfig(min=1, max=247, step=1, mode=NumberSelectorMode.BOX)
@@ -55,7 +85,7 @@ STEP_TCP = vol.Schema(
     {
         vol.Required(CONF_HOST): str,
         vol.Required(CONF_PORT, default=DEFAULT_TCP_PORT): int,
-        vol.Required(CONF_FRAMER, default=DEFAULT_FRAMER): vol.In(["rtu", "socket"]),
+        vol.Required(CONF_FRAMER, default=DEFAULT_FRAMER): FRAMER_SELECTOR,
         vol.Required(CONF_UNIT_ID, default=DEFAULT_UNIT_ID): UNIT_ID_SELECTOR,
         vol.Optional(CONF_TIMEOUT, default=DEFAULT_TIMEOUT): vol.All(
             vol.Coerce(float), vol.Range(min=0)
@@ -92,7 +122,7 @@ def _tcp_schema(data: dict[str, Any]) -> vol.Schema:
             vol.Required(CONF_PORT, default=data.get(CONF_PORT, DEFAULT_TCP_PORT)): int,
             vol.Required(
                 CONF_FRAMER, default=data.get(CONF_FRAMER, DEFAULT_FRAMER)
-            ): vol.In(["rtu", "socket"]),
+            ): FRAMER_SELECTOR,
             vol.Required(
                 CONF_UNIT_ID, default=data.get(CONF_UNIT_ID, DEFAULT_UNIT_ID)
             ): UNIT_ID_SELECTOR,
@@ -165,6 +195,20 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             if shared is None:
                 await connection.close()
 
+    @staticmethod
+    def _probe_failed(data: dict[str, Any], err: Exception) -> str:
+        """Log why the probe failed and return the matching form error."""
+        error = _probe_error(err)
+        _LOGGER.warning(
+            "Probe of unit %s via %s failed (%s): %s: %s",
+            data[CONF_UNIT_ID],
+            connection_label(data),
+            error,
+            type(err).__name__,
+            err,
+        )
+        return error
+
     async def _async_step_transport(
         self,
         transport: str,
@@ -179,10 +223,11 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
             await self.async_set_unique_id(f"{transport}_{endpoint}_{unit_id}")
             self._abort_if_unique_id_configured()
 
+            data = {**user_input, CONF_TRANSPORT: transport}
             try:
-                await self._async_probe({**user_input, CONF_TRANSPORT: transport})
-            except ModbusError, OSError, ValueError:
-                errors["base"] = "cannot_connect"
+                await self._async_probe(data)
+            except (ModbusError, OSError, ValueError) as err:
+                errors["base"] = self._probe_failed(data, err)
             else:
                 return self.async_create_entry(
                     title=f"Smart iON CS-8 ({unit_id})",
@@ -240,8 +285,8 @@ class SmartIonConfigFlow(ConfigFlow, domain=DOMAIN):
 
             try:
                 await self._async_probe(merged)
-            except ModbusError, OSError, ValueError:
-                errors["base"] = "cannot_connect"
+            except (ModbusError, OSError, ValueError) as err:
+                errors["base"] = self._probe_failed(merged, err)
             else:
                 return self.async_update_reload_and_abort(
                     entry,
