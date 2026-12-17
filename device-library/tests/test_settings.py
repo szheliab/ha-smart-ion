@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+from modbus_connection import IllegalDataAddressError
 
 from smart_ion import Settings, SmartIonCS8
 
@@ -72,3 +73,48 @@ async def test_set_input_modes_preserves_bits_during_concurrent_writes(
     )
     await device.settings.async_update()
     assert device.settings.input_mode_mask == 0b1011
+
+
+async def test_power_on_behavior_decoding(mock_modbus_unit) -> None:
+    """0x0401 (restore) takes precedence over 0x0404 (initial state)."""
+    mock_modbus_unit.load_raw({"holding": {0x0401: 0b001, 0x0404: 0b101}})
+    device = SmartIonCS8(mock_modbus_unit)
+    await device.async_update()
+    assert device.supports_power_on_state is True
+    assert device.power_on_behavior(1) == "previous"
+    assert device.power_on_behavior(2) == "off"
+    assert device.power_on_behavior(3) == "on"
+
+
+async def test_set_power_on_preserves_other_relays(mock_modbus_unit) -> None:
+    """Each choice flips only its own bit in both registers."""
+    mock_modbus_unit.load_raw({"holding": {0x0401: 0b0010, 0x0404: 0b0100}})
+    device = SmartIonCS8(mock_modbus_unit)
+    await device.async_set_power_on(1, "on")
+    await device.async_set_power_on(2, "off")
+    await device.async_set_power_on(3, "previous")
+    assert mock_modbus_unit.holding[0x0401] == 0b0100
+    assert mock_modbus_unit.holding[0x0404] == 0b0001
+
+
+async def test_power_on_without_initial_state_register(mock_modbus_unit) -> None:
+    """Firmware < 1.60 has no 0x0404: 'on' is rejected, others still work."""
+    mock_modbus_unit.fail_read(0x0404, IllegalDataAddressError())
+    device = SmartIonCS8(mock_modbus_unit)
+    await device.async_update_power_on()
+    assert device.supports_power_on_state is False
+    with pytest.raises(ValueError):
+        await device.async_set_power_on(1, "on")
+    await device.async_set_power_on(1, "previous")
+    assert mock_modbus_unit.holding[0x0401] == 0b1
+
+
+async def test_power_on_rejects_bad_arguments(mock_modbus_unit) -> None:
+    """Out-of-range relays and unknown options are refused."""
+    device = SmartIonCS8(mock_modbus_unit)
+    with pytest.raises(ValueError):
+        await device.async_set_power_on(0, "off")
+    with pytest.raises(ValueError):
+        await device.async_set_power_on(1, "sometimes")
+    with pytest.raises(ValueError):
+        device.power_on_behavior(9)

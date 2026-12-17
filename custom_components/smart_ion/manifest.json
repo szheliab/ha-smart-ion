@@ -1,6 +1,7 @@
 {
   "domain": "smart_ion",
   "name": "Smart iON CS-8",
+  "categories": ["plugs_switches"],
   "codeowners": ["@szheliab"],
   "config_flow": true,
   "documentation": "https://github.com/szheliab/ha-smart-ion",
@@ -8,6 +9,6 @@
   "iot_class": "local_polling",
   "issue_tracker": "https://github.com/szheliab/ha-smart-ion/issues",
   "loggers": ["modbus_connection", "pymodbus"],
-  "requirements": ["modbus-connection>=4.8.1,<5", "pymodbus>=3.6.0"],
-  "version": "0.3.0"
+  "requirements": ["modbus-connection>=4.12.4,<5", "pymodbus>=3.13.1"],
+  "version": "0.5.0"
 }

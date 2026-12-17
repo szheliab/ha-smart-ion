@@ -2,7 +2,7 @@
 Vendorized Smart iON CS-8 device model.
 
 This mirrors ``device-library/src/smart_ion`` so the custom integration is
-self-contained and can be installed via HACS without a separate PyPI release.
+self-contained and can be installed via the Marketplace without a separate PyPI release.
 Keep this file in sync with the device library if the register map changes.
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 from asyncio import Lock
 from typing import TYPE_CHECKING
 
+from modbus_connection import IllegalDataAddressError, IllegalFunctionError
 from modbus_connection.model import (
     Component,
     ComponentGroup,
@@ -26,6 +27,11 @@ if TYPE_CHECKING:
 
 RELAY_COUNT = 8
 INPUT_COUNT = 8
+
+POWER_ON_OFF = "off"
+POWER_ON_ON = "on"
+POWER_ON_PREVIOUS = "previous"
+POWER_ON_OPTIONS = (POWER_ON_OFF, POWER_ON_ON, POWER_ON_PREVIOUS)
 
 
 class Relays(Component):
@@ -83,6 +89,28 @@ class Settings(Component):
     input_mode_mask = integer(0x0302, signed=False, writable=True)
 
 
+class PowerOnSave(Component):
+    """
+    Which outputs restore their previous state after power returns.
+
+    Bit N-1 = output N (register 0x0401): 0 do not save, 1 restore the previous
+    state. Only effective for outputs whose input is unbound (0x0402) or bound
+    to a momentary/trigger input (0x0302).
+    """
+
+    power_on_save_mask = integer(0x0401, signed=False, writable=True)
+
+
+class PowerOnState(Component):
+    """
+    Initial state of outputs that do not restore their previous state.
+
+    Bit N-1 = output N (register 0x0404, firmware 1.60+): 0 off, 1 on.
+    """
+
+    power_on_state_mask = integer(0x0404, signed=False, writable=True)
+
+
 class AutoOffTimers(Component):
     """Raw packed AutoOff timers in holding registers 0x0421-0x0428."""
 
@@ -114,7 +142,12 @@ class SmartIonCS8:
 
     def __init__(self, unit: ModbusUnit) -> None:
         """Build the device model over the given unit; performs no I/O."""
+        self.unit = unit
         self._input_mode_lock = Lock()
+        self._power_on_lock = Lock()
+        self.power_on_save = PowerOnSave(unit)
+        self.power_on_state = PowerOnState(unit)
+        self.supports_power_on_state: bool | None = None
         self.relays = Relays(unit)
         self.inputs = Inputs(unit)
         self.diagnostics = Diagnostics(unit)
@@ -143,6 +176,66 @@ class SmartIonCS8:
         await self._fast_components.async_update()
         if refresh_diagnostics:
             await self._diagnostic_components.async_update()
+            await self.async_update_power_on()
+
+    async def async_update_power_on(self) -> None:
+        """
+        Refresh the power-on registers.
+
+        The initial-state register (0x0404) needs firmware 1.60+; a board that
+        answers with an illegal-address error is remembered as not supporting
+        it, so older boards keep working.
+        """
+        await self.power_on_save.async_update()
+        if self.supports_power_on_state is False:
+            return
+        try:
+            await self.power_on_state.async_update()
+        except IllegalDataAddressError, IllegalFunctionError:
+            self.supports_power_on_state = False
+        else:
+            self.supports_power_on_state = True
+
+    def power_on_behavior(self, index: int) -> str | None:
+        """Return one relay's power-on behaviour: off, on or previous."""
+        if not 1 <= index <= RELAY_COUNT:
+            msg = f"relay index must be 1-{RELAY_COUNT}, got {index}"
+            raise ValueError(msg)
+        save = self.power_on_save.power_on_save_mask
+        if save is None:
+            return None
+        bit = 1 << (index - 1)
+        if save & bit:
+            return POWER_ON_PREVIOUS
+        state = self.power_on_state.power_on_state_mask
+        return POWER_ON_ON if state is not None and state & bit else POWER_ON_OFF
+
+    async def async_set_power_on(self, index: int, option: str) -> None:
+        """Set one relay's power-on behaviour, preserving the other relays."""
+        if not 1 <= index <= RELAY_COUNT:
+            msg = f"relay index must be 1-{RELAY_COUNT}, got {index}"
+            raise ValueError(msg)
+        if option not in POWER_ON_OPTIONS:
+            msg = f"unknown power-on behavior {option!r}"
+            raise ValueError(msg)
+        async with self._power_on_lock:
+            await self.async_update_power_on()
+            if option == POWER_ON_ON and not self.supports_power_on_state:
+                msg = "power-on state 'on' needs firmware 1.60 or newer"
+                raise ValueError(msg)
+            save = self.power_on_save.power_on_save_mask
+            if save is None:
+                msg = "power-on registers could not be read"
+                raise RuntimeError(msg)
+            bit = 1 << (index - 1)
+            if self.supports_power_on_state:
+                state = self.power_on_state.power_on_state_mask or 0
+                new_state = state | bit if option == POWER_ON_ON else state & ~bit
+                if new_state != state:
+                    await self.power_on_state.write("power_on_state_mask", new_state)
+            new_save = save | bit if option == POWER_ON_PREVIOUS else save & ~bit
+            if new_save != save:
+                await self.power_on_save.write("power_on_save_mask", new_save)
 
     async def async_set_relay(self, index: int, *, value: bool) -> None:
         """Turn one relay (1-8) on or off."""

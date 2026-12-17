@@ -28,7 +28,7 @@ class SmartIonNumberDescription(NumberEntityDescription):
 DESCRIPTIONS = (
     SmartIonNumberDescription(
         key="debounce_duration_ms",
-        name="Debounce duration",
+        translation_key="debounce_duration",
         field="debounce_duration_ms",
         native_unit_of_measurement="ms",
         native_min_value=1,
@@ -38,7 +38,7 @@ DESCRIPTIONS = (
     ),
     SmartIonNumberDescription(
         key="long_press_threshold_ms",
-        name="Long press threshold",
+        translation_key="long_press_threshold",
         field="long_press_threshold_ms",
         native_unit_of_measurement="ms",
         native_min_value=500,
@@ -85,9 +85,10 @@ class SmartIonNumber(SmartIonEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         """Write a new register value."""
-        await self.coordinator.device.settings.write(
-            self.entity_description.field,
-            int(value),
+        field = self.entity_description.field
+        await self.coordinator.async_write(
+            lambda: self.coordinator.device.settings.write(field, int(value)),
+            f"{field} = {int(value)}",
         )
         self.coordinator.request_diagnostics_refresh()
         await self.coordinator.async_request_refresh()

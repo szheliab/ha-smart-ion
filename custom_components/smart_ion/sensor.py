@@ -5,12 +5,20 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
-from homeassistant.const import EntityCategory
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTime
 
+from .const import BAUD_RATES, DATA_FORMATS
 from .entity import SmartIonEntity
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
@@ -24,139 +32,77 @@ class SmartIonSensorDescription(SensorEntityDescription):
 
     field: str
     source: str
-    value_map: dict[int, int | str] | None = None
+    value_map: Mapping[int, int | str] | None = None
+    entity_category: EntityCategory | None = EntityCategory.DIAGNOSTIC
+    entity_registry_enabled_default: bool = False
 
+
+# Everything below is bus/board troubleshooting data: useful when something is
+# wrong, noise on a normal day. With several boards per gateway it adds up
+# fast, so these start disabled and are enabled per entity when needed.
+# Module name, serial number and firmware live on the device card instead
+# (see ``entity.py``); debounce / long-press are the ``number`` entities.
+_COUNTERS = ("request_count", "no_response_count", "error_count", "crc_error_count")
 
 DESCRIPTIONS: tuple[SmartIonSensorDescription, ...] = (
     SmartIonSensorDescription(
-        key="module_name",
-        name="Module name",
-        field="module_name",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="serial_number",
-        name="Serial number",
-        field="serial_number",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="firmware_version",
-        name="Firmware version",
-        field="firmware_version",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
         key="uptime",
-        name="Uptime",
+        translation_key="uptime",
         field="uptime",
         source="diagnostics",
-        native_unit_of_measurement="s",
-        entity_category=EntityCategory.DIAGNOSTIC,
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.SECONDS,
+        suggested_unit_of_measurement=UnitOfTime.HOURS,
+        suggested_display_precision=1,
     ),
-    SmartIonSensorDescription(
-        key="request_count",
-        name="Request count",
-        field="request_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="no_response_count",
-        name="No-response count",
-        field="no_response_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="error_count",
-        name="Error count",
-        field="error_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="crc_error_count",
-        name="CRC error count",
-        field="crc_error_count",
-        source="diagnostics",
-        entity_category=EntityCategory.DIAGNOSTIC,
+    *(
+        SmartIonSensorDescription(
+            key=key,
+            translation_key=key,
+            field=key,
+            source="diagnostics",
+            state_class=SensorStateClass.TOTAL_INCREASING,
+        )
+        for key in _COUNTERS
     ),
     SmartIonSensorDescription(
         key="address",
-        name="Module address",
+        translation_key="address",
         field="address",
         source="settings",
-        entity_category=EntityCategory.DIAGNOSTIC,
     ),
     SmartIonSensorDescription(
         key="baud_rate_code",
-        name="Baud rate",
+        translation_key="baud_rate",
         field="baud_rate_code",
         source="settings",
         native_unit_of_measurement="baud",
-        value_map={
-            1: 2400,
-            2: 4800,
-            3: 9600,
-            4: 14400,
-            5: 19200,
-            6: 28800,
-            7: 38400,
-            8: 57600,
-            9: 115200,
-        },
-        entity_category=EntityCategory.DIAGNOSTIC,
+        value_map=BAUD_RATES,
     ),
     SmartIonSensorDescription(
         key="data_format_code",
-        name="Data format",
+        translation_key="data_format",
         field="data_format_code",
         source="settings",
-        value_map={
-            1: "8N1",
-            2: "8N2",
-            3: "8E1",
-            4: "8O1",
-        },
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="debounce_duration_ms",
-        name="Debounce duration",
-        field="debounce_duration_ms",
-        source="settings",
-        native_unit_of_measurement="ms",
-        entity_category=EntityCategory.DIAGNOSTIC,
-    ),
-    SmartIonSensorDescription(
-        key="long_press_threshold_ms",
-        name="Long press threshold",
-        field="long_press_threshold_ms",
-        source="settings",
-        native_unit_of_measurement="ms",
-        entity_category=EntityCategory.DIAGNOSTIC,
+        value_map=DATA_FORMATS,
     ),
     *(
         SmartIonSensorDescription(
             key=f"autooff_relay_{index}_raw",
-            name=f"AutoOff Relay {index} Raw",
+            translation_key="autooff_raw",
+            translation_placeholders={"relay": str(index)},
             field=f"autooff_relay_{index}_raw",
             source="autooff_timers",
-            entity_category=EntityCategory.DIAGNOSTIC,
         )
         for index in range(1, 9)
     ),
     *(
         SmartIonSensorDescription(
             key=f"delay_relay_{index}_raw",
-            name=f"Delay Relay {index} Raw",
+            translation_key="delay_raw",
+            translation_placeholders={"relay": str(index)},
             field=f"delay_relay_{index}_raw",
             source="delay_timers",
-            entity_category=EntityCategory.DIAGNOSTIC,
         )
         for index in range(1, 9)
     ),
@@ -171,7 +117,10 @@ async def async_setup_entry(
     """Set up diagnostic sensor entities."""
     coordinator = entry.runtime_data.coordinator
     async_add_entities(
-        SmartIonSensor(coordinator, description) for description in DESCRIPTIONS
+        [
+            *(SmartIonSensor(coordinator, description) for description in DESCRIPTIONS),
+            SmartIonCommunicationSensor(coordinator),
+        ]
     )
 
 
@@ -196,3 +145,32 @@ class SmartIonSensor(SmartIonEntity, SensorEntity):
         if value_map is not None and isinstance(value, int):
             return value_map.get(value, value)
         return value
+
+
+class SmartIonCommunicationSensor(SmartIonEntity, SensorEntity):
+    """Share of recent polls that got a valid reply from this board."""
+
+    _attr_translation_key = "communication_success_rate"
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator: SmartIonCoordinator) -> None:
+        """Initialize the communication quality sensor."""
+        super().__init__(coordinator, "communication_success_rate")
+
+    @property
+    def available(self) -> bool:
+        """Stay available while the board is down: that is when it matters."""
+        return True
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the success rate over the most recent polls."""
+        return self.coordinator.communication_success_rate
+
+    @property
+    def extra_state_attributes(self) -> dict[str, str | None]:
+        """Return the last communication error, if any."""
+        return {"last_error": self.coordinator.last_error}

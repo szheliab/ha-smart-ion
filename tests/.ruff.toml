@@ -1,0 +1,21 @@
+extend = "../.ruff.toml"
+
+[lint]
+extend-ignore = [
+    "S101",    # assert is how pytest tests work
+    "PLR2004", # magic values are expected in assertions
+    "ANN",     # fixtures and tests are not annotated exhaustively
+    "D",       # test docstrings are optional
+    "E501",    # line length in test data
+    "SLF001",  # tests may touch private members
+    "TRY003",  # exception messages in test doubles
+    "EM101",
+    "EM102",
+    "FBT001",
+    "FBT003",
+    "PLC0415", # local imports keep fixtures readable
+    "INP001",
+    "PT006",
+    "PT011",
+    "PLR0913",
+]

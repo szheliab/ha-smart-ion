@@ -24,7 +24,10 @@ class SmartIonSwitchDescription(SwitchEntityDescription):
 
 DESCRIPTIONS = tuple(
     SmartIonSwitchDescription(
-        key=f"relay_{index}", name=f"Relay {index}", field=f"relay_{index}"
+        key=f"relay_{index}",
+        translation_key="relay",
+        translation_placeholders={"relay": str(index)},
+        field=f"relay_{index}",
     )
     for index in range(1, 9)
 )
